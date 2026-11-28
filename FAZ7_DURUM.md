@@ -20,7 +20,7 @@
 | `static/index.html` | **Hakem kuralı:** `OLASI KARAR YOLLARI`/`RİSKLER` maddelerine `[KAYNAK]`/`[YORUM]`/`[VARSAYIM]` etiketi. **Şeridi:** `#claimLegend` — karar ayrışınca görünür ("iddiaları böyle ayırt edebilirsin"), yeni turda gizlenir. **Veri paneli:** Geçmiş sekmesinde "Veri kontrol paneli" kartı — `Neler var?` → `GET /api/data/overview` özet satırı; `Verilerimi sil` → onay → `DELETE /api/data/my`. |
 | `engine.py` | `owner_session_ids(conn, token)` — token varsa kendi kilitli kayıtları, yoksa yalnızca kilitsiz kayıtlar. |
 | `app.py` | `GET /api/quality/report` (tamamlanma oranı, ortalama bölüm, ≥7 bölüm, ilk adım/başarı göstergesi kapsama, kısa kararlar, rapor/mesaj/beğeni/backtest sayıları — **yalnızca sayılar, içerik yok**); `GET /api/data/overview` (sahibin oturum/mesaj/rapor/mühür/beğeni/backtest/paylaşım sayıları); `DELETE /api/data/my` (sahibin messages/envelopes/reports/fact_checks/ratings/backtest/sessions satırları — **diğer sahipler dokunulmaz; karakter tahminleri + API anahtarları korunur**). |
-| `tests/test_faz7_trust.py` | **Yeni 4 test:** rapor sayım + içerik sızıntısı yok; özet sahip kapsamı; silme başkasına dokunmaz; token'sız silme kilitliye dokunmaz. |
+| `tests/test_faz7_trust.py` | **Yeni 5 test (export dahil):** rapor sayım + içerik sızıntısı yok; özet sahip kapsamı; silme başkasına dokunmaz; token'sız silme kilitliye dokunmaz. |
 | `tests/dom/test_home_experience.js` | F7-1…F7-5 → **89/89**. |
 | `tests/run_all.sh`, `FAZ0_DURUM_RAPORU.md`, `README.md` | Kayıt + satırlar → ✅. |
 | `static/tailwind.css` | Yeni sınıflar derlendi. |
@@ -44,8 +44,10 @@ açıklama şeridi; `/api/quality/report` sayıları; Geçmiş → "Neler var?" 
 - **Tamamlandı:** etiket sistemi, kalite ölçüm ucu, veri paneli (özet + silme),
   sahiplik kapsam testleri, paket.
 - **Kısmen:** canlı teyit (§4).
-- **Açık:** düzenli (zamanlanmış) kalite raporu e-postası — şu an istekle alınıyor;
-  veri dışa aktarma (export JSON) — silme var, export yok.
+- **Tamamlandı (ek):** **veri dışa aktarma** — `GET /api/data/export` (anahtar şart,
+  403 anahtarsız; yalnızca bu sahibin oturumları; `Content-Disposition: attachment`
+  JSON indirme) + panelde "Verilerimi indir" butonu. Test FAZ7-6/7.
+- **Açık:** düzenli (zamanlanmış) kalite raporu e-postası — şu an istekle alınıyor.
 
 ## 6. Güvenlik yaması (canlı kod incelemesi bulgusu)
 

@@ -112,5 +112,33 @@ class Faz7Trust(unittest.TestCase):
         self.assertEqual(left, ["ses_legacy", "ses_lock"])
 
 
+    def test_export_requires_owner_and_scopes_content(self):
+        """FAZ7-6/7: dışa aktarma anahtar ister; yalnızca bu sahibin verisini
+        paketler, başkasının konusunu/sözünü asla içermez; JSON indirme başlığı vardır."""
+        engine.create_session("ses_exp_mine", "DIŞA AKTAR BENİM KONUM", owner_token=OWNER)
+        engine.record_message("ses_exp_mine", "A", "x", "seat", "benim gizli sözüm", "", "")
+        engine.close_session("ses_exp_mine", "benim kararım")
+        engine.create_session("ses_exp_other", "BAŞKASININ KONUSU", owner_token=OTHER)
+        engine.record_message("ses_exp_other", "A", "x", "seat", "başkasının sözü", "", "")
+
+        r = self.client.get("/api/data/export")
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(r.json()["ok"])
+
+        r2 = self.client.get("/api/data/export", headers={"X-Owner-Token": OWNER})
+        self.assertEqual(r2.status_code, 200)
+        self.assertIn("attachment", r2.headers.get("content-disposition", ""))
+        data = r2.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["sessions"]), 1)
+        self.assertEqual(data["sessions"][0]["topic"], "DIŞA AKTAR BENİM KONUM")
+        self.assertEqual(data["sessions"][0]["verdict"], "benim kararım")
+        self.assertTrue(data["sessions"][0]["messages"])
+        raw = r2.text
+        self.assertIn("benim gizli sözüm", raw)
+        self.assertNotIn("BAŞKASININ KONUSU", raw)
+        self.assertNotIn("başkasının sözü", raw)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

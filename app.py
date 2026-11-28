@@ -1949,6 +1949,98 @@ async def data_delete_my(request: Request):
             "note": "Yalnızca senin oturumların silindi; karakter tahminleri ve API anahtarların korundu."}
 
 
+@app.get("/api/data/export")
+async def data_export(request: Request):
+    """Veri dışa aktarma: bu sahibin tüm verileri JSON olarak indirilir.
+
+    Sahiplik anahtarı şart (anahtarsız istek 403); yalnızca bu sahibin
+    oturumları paketlenir — başkasının verisine erişilemez.
+    """
+    token = (_owner_token(request) or "").strip()
+    if not token:
+        return JSONResponse(
+            {"ok": False, "error": "Bu işlem için sahiplik anahtarı gerekir; anahtarsız istek veri dışa aktaramaz."},
+            status_code=403,
+        )
+    with engine.get_db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS neuro_backtest_v1 ("
+                     "id INTEGER PRIMARY KEY AUTOINCREMENT, character_id TEXT NOT NULL, "
+                     "session_id TEXT NOT NULL, stance TEXT NOT NULL, expectation REAL NOT NULL, "
+                     "outcome REAL NOT NULL, note TEXT NOT NULL DEFAULT '', "
+                     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        conn.execute("CREATE TABLE IF NOT EXISTS neuro_subjective_ratings ("
+                     "feedback_id TEXT PRIMARY KEY, character_id TEXT NOT NULL, "
+                     "session_id TEXT NOT NULL, message_id TEXT NOT NULL, rating REAL NOT NULL, "
+                     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        sids = engine.owner_session_ids(conn, token)
+        sessions_out = []
+        if sids:
+            ph = ",".join("?" * len(sids))
+            for sid in sids:
+                srow = conn.execute(
+                    "SELECT id, topic, status, started_at, ended_at, referee_verdict, shared_at "
+                    "FROM sessions WHERE id=?",
+                    (sid,),
+                ).fetchone()
+                if not srow:
+                    continue
+                msgs = [dict(r) for r in conn.execute(
+                    "SELECT seat, character_id, role, content, inner_thought, created_at "
+                    "FROM messages WHERE session_id=? ORDER BY created_at ASC",
+                    (sid,),
+                ).fetchall()]
+                rep = conn.execute(
+                    "SELECT topic, report_md, fingerprint, dissent_seats, created_at "
+                    "FROM decision_reports WHERE session_id=? ORDER BY created_at DESC LIMIT 1",
+                    (sid,),
+                ).fetchone()
+                envs = [dict(r) for r in conn.execute(
+                    "SELECT seat, character_id, sealed_word, sealed_position, sealed_at "
+                    "FROM envelopes WHERE session_id=?",
+                    (sid,),
+                ).fetchall()]
+                fcs = [dict(r) for r in conn.execute(
+                    "SELECT claim, verdict, source, created_at "
+                    "FROM fact_checks WHERE session_id=?",
+                    (sid,),
+                ).fetchall()]
+                sessions_out.append({
+                    "id": srow["id"],
+                    "topic": srow["topic"],
+                    "status": srow["status"],
+                    "started_at": srow["started_at"],
+                    "ended_at": srow["ended_at"],
+                    "verdict": srow["referee_verdict"] or "",
+                    "shared": bool(srow["shared_at"]),
+                    "messages": msgs,
+                    "report": dict(rep) if rep else None,
+                    "envelopes": envs,
+                    "fact_checks": fcs,
+                })
+            ratings = [dict(r) for r in conn.execute(
+                "SELECT feedback_id, character_id, session_id, message_id, rating, created_at "
+                f"FROM neuro_subjective_ratings WHERE session_id IN ({ph})", sids
+            ).fetchall()]
+            backtest = [dict(r) for r in conn.execute(
+                "SELECT character_id, session_id, stance, expectation, outcome, note, created_at "
+                f"FROM neuro_backtest_v1 WHERE session_id IN ({ph})", sids
+            ).fetchall()]
+        else:
+            ratings, backtest = [], []
+    payload = {
+        "ok": True,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "scope": "Yalnızca bu sahiplik anahtarına ait kayıtlar; başka kullanıcıların verisi dahil değildir.",
+        "sessions": sessions_out,
+        "ratings": ratings,
+        "backtest": backtest,
+    }
+    return JSONResponse(
+        payload,
+        headers={"Content-Disposition": 'attachment; filename="yuvarlak-masa-verilerim.json"'},
+    )
+
+
 @app.get("/")
 async def index():
     return FileResponse(STATIC_DIR / "index.html", headers=_NO_CACHE_HEADERS)
