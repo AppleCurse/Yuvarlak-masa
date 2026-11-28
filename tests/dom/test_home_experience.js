@@ -340,6 +340,11 @@ async function runDebate(d, w, question) {
   assert(ovPosts.length === 1, "F7-3 veri özeti çağrısı gitti");
   assert(!d.getElementById("dataOverviewBox").classList.contains("hidden"), "F7-4 veri özeti kutusu açıldı");
   posts.length = 0;
+  d.getElementById("exportDataBtn").click();
+  await sleep(100);
+  assert(posts.some(p => p.url.includes("/api/data/export")), "F7-6 veri dışa aktarma çağrısı gitti");
+
+  posts.length = 0;
   d.getElementById("deleteMyDataBtn").click();
   await sleep(120);
   const delPosts = posts.filter(p => p.url.includes("/api/data/my"));

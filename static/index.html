@@ -602,6 +602,7 @@
         <p class="text-xs font-bold text-slate-800 dark:text-slate-100">Veri kontrol paneli — sunucudaki verilerin</p>
         <div class="flex gap-1.5">
           <button id="dataOverviewBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 hover:bg-brand-100 text-brand-700 dark:bg-indigo-500/20 dark:text-indigo-200 transition">Neler var?</button>
+          <button id="exportDataBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">Verilerimi indir</button>
           <button id="deleteMyDataBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-200 transition">Verilerimi sil</button>
         </div>
       </div>
@@ -3299,6 +3300,31 @@
           ". Karakter tahminleri ve API anahtarların bu panele dahil değildir.";
       } catch (_) { showToast("Özet alınamadı."); }
     });
+    document.getElementById("exportDataBtn").addEventListener("click", async () => {
+      try {
+        const res = await ownerFetch("/api/data/export");
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast((err && err.error) || "Dışa aktarma yapılamadı.");
+          return;
+        }
+        const data = await res.json();
+        try {
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "yuvarlak-masa-verilerim.json";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (_) {} }, 4000);
+          showToast("Verilerin indirildi (JSON) — yalnızca senin kayıtların.");
+        } catch (_) {
+          showToast("Veri alındı ama indirme başlatılamadı — tarayıcın indirmeyi engelliyor olabilir.");
+        }
+      } catch (_) { showToast("Dışa aktarma yapılamadı."); }
+    });
+
     document.getElementById("deleteMyDataBtn").addEventListener("click", async () => {
       let sure = false;
       try { sure = window.confirm("Sunucudaki TÜM verilerin (oturum, mesaj, rapor, mühür, beğeni, sonuç kayıtları) silinecek. Bu geri alınamaz. Emin misin?"); } catch (_) { sure = false; }
