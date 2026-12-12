@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.bak
+.env
+.venv/
+venv/
+ENV/
+
+# Test altyapısı (jsdom)
+tests/node_modules/
+tests/package-lock.json
+
+# Node
+node_modules/
+dist/
+.DS_Store
+
+# Logs
+*.log
+
+*.db
+konsul.db
+
+# SQLite yan ürünleri
+*.db-wal
+*.db-shm
