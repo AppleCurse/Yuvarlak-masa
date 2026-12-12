@@ -1,6 +1,28 @@
 from .actions import ActionExecutor, ActionRequest, ActionResult, CancellationManager
 from .agent_loop import AgentLoop, AgentStepResult, DelayedFeedbackResult
 from .eventlog import EventJournal, EventRecord
+from .response_audit import (
+    MAX_REPAIR_ATTEMPTS,
+    AttemptTelemetry,
+    AuditIssue,
+    AutonomousAuditResult,
+    ClaimItem,
+    ContradictionFinding,
+    EvidenceRecord,
+    PriorTurn,
+    QualityComparison,
+    RepairStrategy,
+    ResponseAuditReport,
+    audit_response,
+    compare_audits,
+    decompose_claims,
+    detect_contradictions,
+    detect_missing_info_gaps,
+    extract_user_input_evidence,
+    link_claims_to_evidence,
+    measure_purpose_alignment,
+    select_repair_strategy,
+)
 from .safety import SafetyDecision, SafetyVeto
 """Small, dependency-free components for a transparent neurodynamic agent."""
 
@@ -68,4 +90,24 @@ __all__ += [
     "RunMetrics",
     "StrategySummary",
     "run_multi_seed_benchmark",
+    "MAX_REPAIR_ATTEMPTS",
+    "AttemptTelemetry",
+    "AuditIssue",
+    "AutonomousAuditResult",
+    "ClaimItem",
+    "ContradictionFinding",
+    "EvidenceRecord",
+    "PriorTurn",
+    "QualityComparison",
+    "RepairStrategy",
+    "ResponseAuditReport",
+    "audit_response",
+    "compare_audits",
+    "decompose_claims",
+    "detect_contradictions",
+    "detect_missing_info_gaps",
+    "extract_user_input_evidence",
+    "link_claims_to_evidence",
+    "measure_purpose_alignment",
+    "select_repair_strategy",
 ]

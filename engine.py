@@ -35,6 +35,70 @@ def get_db():
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
+
+SESSION_PURPOSES = {
+    "understand", "explore", "compare", "assess_risks", "decide", "plan",
+}
+PROGRESS_STATUSES = {"not_started", "in_progress", "blocked", "completed"}
+PROGRESS_STAGES = {"framing", "gathering", "analysis", "synthesis", "decision", "planning", "review"}
+PROGRESS_MISSING_ITEMS = {
+    "constraints", "budget", "timeline", "alternatives", "evidence",
+    "preferences", "risks", "success_criteria",
+}
+PROGRESS_NEXT_STEPS = {
+    "ask_clarifying_question", "gather_evidence", "compare_options",
+    "assess_risks", "synthesize_findings", "propose_decision",
+    "draft_plan", "verify_completion", "none",
+}
+PROGRESS_COMPLETION_BASES = {"user_confirmed"}
+
+
+def normalize_session_purpose(value: Any) -> Optional[str]:
+    """Validate an explicit purpose from a small allowlist; never infer from free text."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or value not in SESSION_PURPOSES:
+        raise ValueError("purpose must be one of the supported session purposes")
+    return value
+
+
+def normalize_session_progress(value: Any) -> dict:
+    """Validate a complete progress snapshot; completion needs explicit user confirmation."""
+    if not isinstance(value, dict):
+        raise ValueError("progress must be an object")
+    status = value.get("status", "not_started")
+    stage = value.get("stage", "framing")
+    missing = value.get("missing_items", [])
+    next_step = value.get("next_step", "none")
+    basis = value.get("completion_basis")
+    if status not in PROGRESS_STATUSES:
+        raise ValueError("unsupported progress status")
+    if stage not in PROGRESS_STAGES:
+        raise ValueError("unsupported progress stage")
+    if not isinstance(missing, list) or len(missing) > len(PROGRESS_MISSING_ITEMS):
+        raise ValueError("missing_items must be a short list")
+    if any(not isinstance(item, str) or item not in PROGRESS_MISSING_ITEMS for item in missing):
+        raise ValueError("unsupported missing item")
+    if len(set(missing)) != len(missing):
+        raise ValueError("missing_items cannot contain duplicates")
+    if next_step not in PROGRESS_NEXT_STEPS:
+        raise ValueError("unsupported next step")
+    if status == "completed":
+        if basis not in PROGRESS_COMPLETION_BASES:
+            raise ValueError("completed status requires explicit completion_basis")
+        if missing:
+            raise ValueError("completed status cannot retain missing_items")
+    elif basis is not None:
+        raise ValueError("completion_basis is only valid for completed status")
+    return {
+        "status": status,
+        "stage": stage,
+        "missing_items": list(missing),
+        "next_step": next_step,
+        "completion_basis": basis,
+    }
+
+
 def init_database():
     with get_db() as conn:
         conn.execute("""
@@ -73,6 +137,10 @@ def init_database():
         # Faz 5: paylaşım zamanı — yalnızca paylaşıma açılmış oturum herkese açık özet verir
         try:
             conn.execute("ALTER TABLE sessions ADD COLUMN shared_at TIMESTAMP")
+        except sqlite3.OperationalError:
+            pass  # sütun zaten var
+        try:
+            conn.execute("ALTER TABLE sessions ADD COLUMN purpose TEXT")
         except sqlite3.OperationalError:
             pass  # sütun zaten var
         conn.execute("""
@@ -159,6 +227,61 @@ def init_database():
         )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_free_trial_ip_day ON free_trial_usage(ip_hash, day_utc)")
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS session_progress (
+            session_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT 'not_started',
+            stage TEXT NOT NULL DEFAULT 'framing',
+            missing_items TEXT NOT NULL DEFAULT '[]',
+            next_step TEXT NOT NULL DEFAULT 'none',
+            completion_basis TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        )
+        """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS response_audits (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            seat TEXT NOT NULL DEFAULT '',
+            character_id TEXT NOT NULL DEFAULT '',
+            context_key TEXT,
+            purpose TEXT,
+            quality_score REAL NOT NULL,
+            evidence_grounding_rate REAL NOT NULL,
+            purpose_alignment_score REAL NOT NULL,
+            contradiction_count INTEGER NOT NULL DEFAULT 0,
+            strategy_id TEXT NOT NULL DEFAULT 'maintain_course',
+            report_json TEXT NOT NULL,
+            comparison_json TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_response_audits_session ON response_audits(session_id, created_at DESC)")
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS response_revisions (
+            id TEXT PRIMARY KEY,
+            audit_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            attempt_index INTEGER NOT NULL,
+            is_selected INTEGER NOT NULL DEFAULT 0,
+            model TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT '',
+            latency_ms REAL,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            total_tokens INTEGER,
+            cost_usd REAL,
+            quality_score REAL NOT NULL,
+            content TEXT NOT NULL,
+            audit_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(audit_id) REFERENCES response_audits(id) ON DELETE CASCADE,
+            FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_response_revisions_audit ON response_revisions(audit_id, attempt_index)")
         conn.commit()
 
         # İndeksler (arşiv sorguları)
@@ -267,18 +390,88 @@ def hash_owner_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def create_session(session_id: str, topic: str, owner_token: str = ""):
-    """Oturum açar. v2.7.1: aynı kimlikle tekrar açmak mevcut kaydı DEĞİŞTİRMEZ —
-    böylece bir başkası bilinen bir oturum numarasıyla sahipliği üzerine geçiremez
-    ve mevcut kilidi silemez (INSERT OR REPLACE devralma açığı kapatıldı)."""
+def create_session(
+    session_id: str, topic: str, owner_token: str = "", purpose: Optional[str] = None,
+):
+    """Create a session without replacing existing data; purpose is optional and allowlisted."""
+    purpose = normalize_session_purpose(purpose)
     owner_hash = hash_owner_token(owner_token.strip()) if (owner_token or "").strip() else None
     with get_db() as conn:
         cur = conn.execute(
-            "INSERT OR IGNORE INTO sessions (id, topic, status, owner_hash) VALUES (?, ?, 'active', ?)",
-            (session_id, topic, owner_hash),
+            "INSERT OR IGNORE INTO sessions (id, topic, status, owner_hash, purpose) VALUES (?, ?, 'active', ?, ?)",
+            (session_id, topic, owner_hash, purpose),
         )
         conn.commit()
         return cur.rowcount > 0
+
+
+def get_session_topic(session_id: str) -> Optional[str]:
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    with get_db() as conn:
+        row = conn.execute("SELECT topic FROM sessions WHERE id=?", (session_id.strip(),)).fetchone()
+    return str(row["topic"]) if row and row["topic"] is not None else None
+
+
+def get_session_purpose(session_id: str) -> Optional[str]:
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    with get_db() as conn:
+        row = conn.execute("SELECT purpose FROM sessions WHERE id=?", (session_id.strip(),)).fetchone()
+    if not row or row["purpose"] is None:
+        return None
+    try:
+        return normalize_session_purpose(str(row["purpose"]))
+    except ValueError:
+        return None
+
+
+def get_session_progress(session_id: str) -> Optional[dict]:
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT status, stage, missing_items, next_step, completion_basis, updated_at "
+            "FROM session_progress WHERE session_id=?", (session_id.strip(),),
+        ).fetchone()
+    if row is None:
+        return {"status": "not_started", "stage": "framing", "missing_items": [],
+                "next_step": "none", "completion_basis": None, "updated_at": None}
+    try:
+        data = {
+            "status": row["status"], "stage": row["stage"],
+            "missing_items": json.loads(row["missing_items"]),
+            "next_step": row["next_step"], "completion_basis": row["completion_basis"],
+        }
+        return {**normalize_session_progress(data), "updated_at": row["updated_at"]}
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return {"status": "in_progress", "stage": "review", "missing_items": [],
+                "next_step": "verify_completion", "completion_basis": None,
+                "updated_at": row["updated_at"], "integrity_warning": True}
+
+
+def set_session_progress(session_id: str, progress: Any) -> dict:
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError("session_id is required")
+    normalized = normalize_session_progress(progress)
+    sid = session_id.strip()
+    with get_db() as conn:
+        exists = conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone()
+        if not exists:
+            raise LookupError("session not found")
+        conn.execute(
+            "INSERT INTO session_progress "
+            "(session_id, status, stage, missing_items, next_step, completion_basis, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(session_id) DO UPDATE SET status=excluded.status, stage=excluded.stage, "
+            "missing_items=excluded.missing_items, next_step=excluded.next_step, "
+            "completion_basis=excluded.completion_basis, updated_at=CURRENT_TIMESTAMP",
+            (sid, normalized["status"], normalized["stage"],
+             json.dumps(normalized["missing_items"], separators=(",", ":")),
+             normalized["next_step"], normalized["completion_basis"]),
+        )
+        conn.commit()
+    return get_session_progress(sid)
 
 
 def get_session_owner_hash(session_id: str) -> Optional[str]:
@@ -607,6 +800,174 @@ def record_fact_check(claim: str, verdict: str, source_data: str, session_id: Op
         )
         conn.commit()
     return fc_id
+
+
+def get_session_fact_checks(session_id: str) -> List[Dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, session_id, claim, verdict, source, created_at FROM fact_checks WHERE session_id=? ORDER BY created_at ASC",
+            ((session_id or "").strip(),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def record_response_audit(
+    session_id: str,
+    seat: str,
+    character_id: str,
+    context_key: Optional[str],
+    report: Dict[str, Any],
+    comparison: Optional[Dict[str, Any]] = None,
+) -> str:
+    audit_id = f"aud-{uuid.uuid4().hex[:10]}"
+    strategy = report.get("repair_strategy") or {}
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO response_audits "
+            "(id, session_id, seat, character_id, context_key, purpose, quality_score, "
+            "evidence_grounding_rate, purpose_alignment_score, contradiction_count, "
+            "strategy_id, report_json, comparison_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                audit_id,
+                (session_id or "").strip(),
+                (seat or "").strip().upper(),
+                (character_id or "").strip(),
+                context_key,
+                report.get("purpose"),
+                float(report.get("quality_score", 0.0)),
+                float(report.get("evidence_grounding_rate", 0.0)),
+                float(report.get("purpose_alignment_score", 0.0)),
+                len(report.get("contradictions") or ()),
+                str(strategy.get("strategy_id") or "maintain_course"),
+                json.dumps(report, ensure_ascii=False),
+                json.dumps(comparison, ensure_ascii=False) if comparison is not None else None,
+            ),
+        )
+        conn.commit()
+    return audit_id
+
+
+def session_exists(session_id: str) -> bool:
+    sid = (session_id or "").strip()
+    if not sid:
+        return False
+    with get_db() as conn:
+        row = conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone()
+    return row is not None
+
+
+def record_response_audit_run(
+    session_id: str,
+    seat: str,
+    character_id: str,
+    context_key: Optional[str],
+    run_result: Dict[str, Any],
+) -> str:
+    """Persist an autonomous audit run along with initial and all revision versions."""
+    final_report = run_result.get("final_report") or {}
+    comparison = run_result.get("comparison")
+    audit_id = record_response_audit(
+        session_id=session_id,
+        seat=seat,
+        character_id=character_id,
+        context_key=context_key,
+        report=final_report,
+        comparison=comparison,
+    )
+    selected_idx = int(run_result.get("selected_attempt_index", 0))
+    versions = run_result.get("versions") or ()
+    with get_db() as conn:
+        for v in versions:
+            rev_id = f"rev-{uuid.uuid4().hex[:10]}"
+            idx = int(v.get("attempt_index", 0))
+            conn.execute(
+                "INSERT INTO response_revisions "
+                "(id, audit_id, session_id, attempt_index, is_selected, model, provider, "
+                "latency_ms, prompt_tokens, completion_tokens, total_tokens, cost_usd, "
+                "quality_score, content, audit_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    rev_id,
+                    audit_id,
+                    (session_id or "").strip(),
+                    idx,
+                    1 if idx == selected_idx else 0,
+                    str(v.get("model") or ""),
+                    str(v.get("provider") or ""),
+                    v.get("latency_ms"),
+                    v.get("prompt_tokens"),
+                    v.get("completion_tokens"),
+                    v.get("total_tokens"),
+                    v.get("cost_usd"),
+                    float(v.get("quality_score", 0.0)),
+                    str(v.get("content") or ""),
+                    json.dumps(v.get("audit") or {}, ensure_ascii=False),
+                ),
+            )
+        conn.commit()
+    return audit_id
+
+
+def get_audit_revisions(audit_id: str) -> List[Dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, audit_id, session_id, attempt_index, is_selected, model, provider, "
+            "latency_ms, prompt_tokens, completion_tokens, total_tokens, cost_usd, "
+            "quality_score, content, audit_json, created_at "
+            "FROM response_revisions WHERE audit_id=? ORDER BY attempt_index ASC",
+            ((audit_id or "").strip(),),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["is_selected"] = bool(item["is_selected"])
+        item["audit"] = json.loads(item.pop("audit_json"))
+        out.append(item)
+    return out
+
+
+def get_session_audits(session_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, session_id, seat, character_id, context_key, purpose, quality_score, "
+            "evidence_grounding_rate, purpose_alignment_score, contradiction_count, "
+            "strategy_id, report_json, comparison_json, created_at "
+            "FROM response_audits WHERE session_id=? ORDER BY rowid DESC LIMIT ?",
+            ((session_id or "").strip(), max(1, min(100, int(limit)))),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["report"] = json.loads(item.pop("report_json"))
+        comp_raw = item.pop("comparison_json")
+        item["comparison"] = json.loads(comp_raw) if comp_raw else None
+        item["revisions"] = get_audit_revisions(item["id"])
+        out.append(item)
+    return out
+
+
+def get_latest_repair_strategy(session_id: str, context_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    with get_db() as conn:
+        if context_key is None:
+            row = conn.execute(
+                "SELECT report_json FROM response_audits WHERE session_id=? AND context_key IS NULL "
+                "ORDER BY rowid DESC LIMIT 1",
+                ((session_id or "").strip(),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT report_json FROM response_audits WHERE session_id=? AND context_key=? "
+                "ORDER BY rowid DESC LIMIT 1",
+                ((session_id or "").strip(), context_key),
+            ).fetchone()
+    if not row:
+        return None
+    report = json.loads(row["report_json"])
+    strategy = report.get("repair_strategy")
+    if not strategy or strategy.get("strategy_id") == "maintain_course":
+        return None
+    return strategy
 
 # ── Dinamik Sistem İstemi Derleme (Kişisel Hafıza ile) ───────────────────
 def build_character_runtime_prompt(character: Dict[str, Any], session_topic: str = "", memory_entries: Optional[List[Dict[str, Any]]] = None) -> str:
