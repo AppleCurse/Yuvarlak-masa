@@ -11,6 +11,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 REPO="$(cd .. && pwd)"
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 FAILED=0
 
 run(){
@@ -41,7 +42,7 @@ run "faz5: paylaşılabilir karar linki (sahiplik + sızıntı yok)" "$PY" test_
 run "faz6: keşif sayfaları + sitemap" "$PY" test_faz6_topics.py
 run "faz7: kalite ölçümü + veri kontrol paneli" "$PY" test_faz7_trust.py
 run "gizlilik kilidi: sahiplik anahtarı + arşiv persist" "$PY" test_archive_lock.py
-run "e2e: kâsa (gerçek uvicorn + mock upstream)" "$PY" e2e_vault.py
+run "e2e: BYOK, sağlayıcı kimliği ve mock TTS" "$PY" e2e_vault.py
 run "hız sınırı (gerçek uvicorn, düşük limit)"  "$PY" test_ratelimit.py
 
 echo

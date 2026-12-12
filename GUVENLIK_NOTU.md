@@ -1,51 +1,30 @@
-# GÜVENLİK NOTU — Yuvarlak Masa / KONSÜL AI (v1.3)
+# Güvenlik notu — Yuvarlak Masa / KONSÜL AI
 
-Bu dosya, 2026-11-21 tarihli uygulama çalışmasında **kaynak koddan doğrulanan** güvenlik
-bulgularını ve uygulanan **sınırlı** düzeltmeleri kaydeder. Doğrulanmamış iddia yoktur;
-her satırın dayanağı dosya/fonksiyon olarak verilmiştir.
+Bu not, 2026-12-12 tarihinde kaynak koddan doğrulanan davranışı açıklar. Uygulama kodundaki değişiklikler dağıtımdaki ortam değişkenlerini veya mevcut SQLite dosyalarını kendiliğinden değiştirmez.
 
-## 1. Doğrulanan bulgular
+## Doğrulanan güvenlik sözleşmesi
 
-| # | Bulgu | Kanıt | Durum |
-|---|-------|-------|-------|
-| G1 | **API'de kimlik doğrulama yok.** `/api/chat`, `/api/chat/stream`, `/api/credentials` vb. uçlar kimlik doğrulaması istemez. | `app.py` rotalarında auth bağımlılığı yok (tüm `@app.*` tanımları) | **Açık — kapsam dışı bırakıldı** (aşağıya bakın) |
-| G2 | **API anahtarları düz metin saklanıyor.** `api_credentials.api_key` sütunu şifrelenmemiş. | `engine.py` → `init_database()` / `save_api_credential()` | Kısmen azaltıldı (G2-fix) |
-| G3 | **Sunucu loopback dışına bağlanırsa kâsa uzaktan kullanılabilir.** Varsayılan `KONSUL_HOST=127.0.0.1`; Docker/fly/PaaS yapılandırmaları 0.0.0.0'a bağlar. Bu durumda erişebilen herkes kasadaki anahtarla model çağırabilir. | `app.py` `HOST` tanımı, `Dockerfile`, `fly.toml` | Uyarı eklendi (G3-fix) |
-| G4 | **SSRF kilidi var** (yalnız http/https; yerel hedefler `KONSUL_LOCAL_PORTS` ile sınırlı). Doğrulandı, açık bulunmadı. | `app.py` → `_validate_base_url()`; `tests/e2e_vault.py` "metadata IP reddedildi" | Sağlam |
-| G5 | **Ham anahtar arayüze dönmez.** `GET /api/credentials` yalnız `key_hint` döndürür; tarayıcı `localStorage`'ına anahtar yazılmaz. | `engine.list_api_credentials()`, `static/index.html` `saveSeats()`, `tests/dom/test6.js` | Sağlam |
-| G6 | **CORS varsayılan olarak kapalı** (same-origin). | `app.py` `KONSUL_CORS_ORIGINS` | Sağlam |
+| Konu | Mevcut davranış | Sınır / yapılması gereken |
+|---|---|---|
+| Genel API kimlik doğrulaması | `auth: none`; model çağrıları IP hız sınırı ve sunucu havuzu kotası ile korunur. Arşiv uçlarında ayrı owner token kontrolleri vardır. | Bu bir kullanıcı hesabı veya genel oturum yetkilendirmesi değildir. İnternete açık dağıtımlarda ters vekil/uygun erişim denetimi ve kota izleme gerekir. |
+| BYOK anahtar saklama | Anahtar yeni ve eski istemci arayüzlerinde tarayıcı `localStorage`'ında tutulur; model çağrısında HTTPS istek gövdesiyle uygulama sunucusuna ve oradan seçilen sağlayıcıya iletilir. | `localStorage` şifreli kasa değildir ve aynı origin'deki XSS anahtarı okuyabilir. Arayüz artık anahtarın sunucuya hiç gitmediğini iddia etmez. TLS kullanın; uygulama/proxy loglarında request body'lerini kaydetmeyin. |
+| Eski sunucu anahtarı kasası | `/api/credentials` uçları `410 Gone` döndürür; sohbet ve sağlayıcı durum kodu bu SQLite kasasını kullanmaz. | Eski dağıtımın `api_credentials` tablosunda önceden kaydedilmiş düz metin satırlar bulunabilir. Kod bunları otomatik silmez; dağıtım veritabanı operatörü satırları güvenli biçimde temizlemeli ve bu anahtarları sağlayıcı panelinden döndürmelidir. |
+| Sağlayıcı testi | Anahtarlı test `POST /api/ping` JSON gövdesini kullanır. `GET /api/ping` URL içindeki `key` parametresini reddeder. | İstek gövdesi de hassas veridir; reverse-proxy/APM loglarında gövde redaksiyonu uygulayın. |
+| Sağlayıcı çeşitliliği | Ana sayfa tartışmacı, nörodinamik ve hakem koltuklarında sağlayıcı ve model kimliklerinin farklılığını başlangıçta doğrular. Hızlı kurulum aynı sağlayıcıya anahtar dağıtır ve doğrulamayı geçmez. | Doğrulama UI sözleşmesidir; özel API istemcileri doğrudan uçları çağırabilir. Her konuşmacı kartında gerçek sağlayıcı/model gösterilir. Yedek sağlayıcı varsayılan olarak kapalıdır; açıkça istenirse yanıtta yedek kullanıldığı belirtilir. |
+| TTS | `KONSUL_TTS_API_KEY` yalnızca sunucu ortamından okunur; TTS yanıtı `no-store` ile döner, ses arşivlenmez. Metin yapılandırılmış TTS sağlayıcısına gönderilir. | API anahtarı etkinse TTS metinleri üçüncü taraf ses sağlayıcısına gider. Kullanıcıya bu açıklanır; istek sayısı/IP, karakter/IP ve işlem başına toplam karakter sınırı uygulanır. Sayaçlar işlem-içidir; çok çalışanlı dağıtımda çalışan başına ayrı limit oluşur. |
+| SSRF | Sağlayıcı URL'leri mevcut `_validate_base_url()` kontrolünden geçer; özel/loopback erişimleri izinli portlarla sınırlıdır. | Yerel model kullanıyorsanız yalnız gereken portları `KONSUL_LOCAL_PORTS` içine ekleyin. |
 
-## 2. Uygulanan sınırlı düzeltmeler
+## Operatör kontrol listesi
 
-**G2-fix — veritabanı dosya izinleri**
-`engine.init_database()` artık SQLite dosyasını `0o600` (yalnız sahibi okur/yazar) yapar.
-Amaç: aynı makinedeki başka kullanıcıların düz metin anahtar dosyasını okumasını engellemek.
-Şifreleme değildir; disk erişimi olan (root, yedekleme) bir saldırganı durdurmaz.
+- Sağlayıcı ve TTS API anahtarlarını yalnızca HTTPS üzerinden taşıyın; proxy, APM ve hata izlerinde URL/gövde/başlık redaksiyonu yapın.
+- Daha önce sunucu kasası kullanıldıysa eski anahtarları döndürün ve eski `api_credentials` satırlarını dağıtım veritabanından temizleyin. Bu kaynak kod değişikliği canlı DB'yi silmez.
+- `KONSUL_TTS_API_KEY` tanımlandığında TTS endpoint'i sunucu hesabı üzerinden ses üretir; kotayı/harcamayı sağlayıcı panelinden izleyin.
+- Uygulamayı internete açıyorsanız ters vekil erişim denetimi, TLS, IP hız sınırları ve sağlayıcı maliyet limitlerini ayrıca yapılandırın.
+- TTS kullanmak istemiyorsanız `KONSUL_TTS_API_KEY` tanımlamayın; arayüz tarayıcı sesine döner.
 
-**G3-fix — görünür uyarı + dürüst teşhis**
-- `app.py` açılışta, `HOST` loopback değilse konsola açık bir güvenlik uyarısı yazar.
-- `GET /api/health` artık `"auth": "none"` ve `"key_storage": "plaintext-sqlite"` alanlarını döndürür.
-  Arayüz bu bilgiyi gösterir; "güvenli" olduğu izlenimi verilmez.
+## İlgili uygulama noktaları
 
-## 3. Bilinçli olarak YAPILMAYANLAR (kapsam dışı, öneri)
-
-Aşağıdakiler mimari değişiklik gerektirir ve bu çalışmanın kapsamı dışında bırakılmıştır
-(izinsiz uygulanmadı):
-
-1. **Kimlik doğrulama katmanı** (token/oturum) ve buna bağlı arayüz giriş akışı.
-   v1.4 kararı: Konsul token İSTENMEDİ — herkes kendi sağlayıcı anahtarıyla gelir (BYOK).
-   Bu, dışa açık çalışmada kâsa riskini azaltmaz; bkz. Bölüm 4.
-2. **Anahtar şifreleme** (KMS/OS keyring ya da parola türevi anahtar). Düz metin → şifreli
-   geçiş, mevcut kâsanın göçünü ve anahtar kaybı riskini gerektirir.
-3. **Çok kullanıcılı yetkilendirme** (koltuk sahipliği, oturum izolasyonu).
-4. ~~**Rate limit / kötüye kullanım koruması**~~ — **v1.4'te YAPILDI:** model çağrısı yapan
-   uçlarda IP başına dakikada 60 çağrı (`KONSUL_RATE_LIMIT_PER_MIN`), `429` + `Retry-After`.
-   İşlem-içi sayaçtır; çok çalışanlı dağıtımda çalışan başına ayrı sayar.
-
-## 4. Operatör için pratik öneriler
-
-- Uygulamayı **güvenilmeyen ağlara açmayın** (varsayılan `127.0.0.1` en güvenli seçenektir).
-- Dışarı açmanız gerekiyorsa önüne **kimlik doğrulamalı bir ters vekil** (Caddy/nginx + basic auth
-  veya SSO) koyun; `Caddyfile` bu amaçla kullanılabilir.
-- Veritabanını (`KONSUL_DB_PATH`) şifreli bir diskte tutun ve yedeklerini şifreleyin.
-- API anahtarlarınızı sağlayıcı panelinden düzenli olarak döndürün (rotate edin).
+- `app.py`: `/api/credentials` devre dışı uçları, POST sağlayıcı testi, model/TTS proxy'leri, sağlık alanları ve fallback metadata.
+- `static/index.html`: ana arayüz BYOK akışı, sağlayıcı çeşitliliği doğrulaması, model kimliği görünürlüğü ve sesli dinleme kontrolleri.
+- `static/classic.html`: eski konsolun yerel BYOK anahtarı ve tarayıcı TTS akışı.
+- `engine.py`: geçmiş sürümlerin oluşturduğu `api_credentials` tablosu; aktif HTTP akışında kullanılmıyor.

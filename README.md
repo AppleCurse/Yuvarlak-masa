@@ -13,7 +13,7 @@ Masada dört unsur var:
 | **Nörodinamik Ajan** | Ürünün özgün zekâsı: kendi bilişsel durumu (enerji, yorgunluk, belirsizlik) ve belleğiyle konuşur; her model çağrısına bilişsel direktifi gerçekten eklenir. |
 | **Hakem** | Tartışmayı özetleyen dekor değil; görüşleri değil **gerekçeleri** değerlendiren, belirsizliği saklamayan karar sentezi. |
 
-> **Yol haritası ve doğrulanmış durum tablosu:** [`FAZ0_DURUM_RAPORU.md`](FAZ0_DURUM_RAPORU.md) — tarihsel ürün fazları. Nörodinamik çekirdek güncellemeleri: [`NEURO_INTEGRATION.md`](NEURO_INTEGRATION.md) ve [`FAZ13_DURUM.md`](FAZ13_DURUM.md). Denetim geçmişi: [`DENETIM_RAPORU.md`](DENETIM_RAPORU.md), güvenlik: [`GUVENLIK_NOTU.md`](GUVENLIK_NOTU.md).
+> **Yol haritası ve doğrulanmış durum tabloları:** [`FAZ0_DURUM_RAPORU.md`](FAZ0_DURUM_RAPORU.md) — tarihsel ürün fazları. Nörodinamik çekirdek: [`NEURO_INTEGRATION.md`](NEURO_INTEGRATION.md), [`FAZ13_DURUM.md`](FAZ13_DURUM.md). Son teslimatlar: [`FAZ14_DURUM.md`](FAZ14_DURUM.md), [`FAZ15_DURUM.md`](FAZ15_DURUM.md), [`FAZ16_DURUM.md`](FAZ16_DURUM.md). Denetim geçmişi: [`DENETIM_RAPORU.md`](DENETIM_RAPORU.md), güncel güvenlik: [`GUVENLIK_NOTU.md`](GUVENLIK_NOTU.md).
 
 ---
 
@@ -41,9 +41,9 @@ Ayrıca: **Kör Jüri** sekmesi (modeller birbirini görmeden aynı soruya yanı
 | **Oturum devralma yok** | Bilinen oturum numarasıyla tekrar açmak sahipliği değiştiremez, kilidi silemez (PR #16). |
 | **Hayalet oturuma yazma yok** | Olmayan oturum kayıtları **404** (PR #16). |
 | **Özel oturum ortak hafızaya sızmaz** | Kilitli oturumların konusu/kararı karakter hafızasına damıtılır (PR #16). |
-| **API anahtarların** | Yeni arayüzde anahtarın **sunucuya hiç gitmez**, yalnızca kendi tarayıcında durur. (Eski sunucu-kasa özelliği düz metin saklar — yeni arayüz kullanmaz.) |
+| **API anahtarların** | BYOK anahtarı tarayıcı `localStorage`'ında tutulur (şifreli parola kasası değildir); model isteğinde uygulama sunucusundan seçtiğin sağlayıcıya iletilir, aktif akışta sunucuda kalıcı saklanmaz. Eski `/api/credentials` kasa uçları `410 Gone` döndürür; eski SQLite satırları kendiliğinden silinmez ve elle temizlenip anahtarlar döndürülmelidir. |
 
-**Uyarılar:** Ürün bir tartışma aracıdır — **yatırım, hukuk veya psikoloji tavsiyesi değildir.** Tartışmaya yazdıkların seçtiğin yapay zekâ hizmetlerine gider (varsayılan: Pollinations); sonuçlar model değerlendirmesidir, bağımsız doğrulama değildir. Sayfada bunların hepsi yazılıdır.
+**Uyarılar:** Ürün bir tartışma aracıdır — **yatırım, hukuk veya psikoloji tavsiyesi değildir.** Tartışmaya yazdıkların seçtiğin model sağlayıcılarına gider; API anahtarları model çağrısında bu uygulama sunucusundan geçer. Doğal ses API'si etkinse yanıt metni ayrıca yapılandırılan TTS sağlayıcısına gönderilir. Sonuçlar model değerlendirmesidir, bağımsız doğrulama değildir.
 
 ---
 
@@ -80,32 +80,38 @@ Yararlı ortam değişkenleri:
 | `KONSUL_LOCAL_PORTS` | Proxy'nin erişebileceği yerel portlar (SSRF kilidi) |
 | `KONSUL_COMMIT` | Canlıda çalışan commit'i bildirir → `/api/health` |
 
-Modeller: sunucu havuzunda tanımlı sağlayıcılar (Groq vb.) yoksa **Pollinations** (anahtarsız) devreye girer. Kendi anahtarını ana sayfadaki **Ayarlar → "Koltuklara API Anahtarı Bağla"** ekranından bağlarsın — anahtar yalnızca senin tarayıcında saklanır.
+**Gerçek çoklu sağlayıcı kuralı:** Ana sayfa, moderatör, tartışmacılar, nörodinamik koltuk, etkin özel katılımcılar ve hakemin her birinde farklı sağlayıcı ve model doğrulamadan oturumu başlatmaz. Tek anahtarlı hızlı kurulum aynı sağlayıcıyı kullanır ve bu doğrulamayı geçmez. Sağlayıcı hatasında başka modele sessiz geçiş varsayılan olarak kapalıdır; kullanılan sağlayıcı/model yanıt kartında gösterilir.
 
-| Sağlayıcı | Tür | Anahtar |
+Her koltuğun sağlayıcısını **Ayarlar → Koltuklara API Anahtarı Bağla → Her Koltuğa Ayrı Sağlayıcı** ekranından bağla. Ekran ilgili sağlayıcının resmi anahtar sayfasını açar; anahtarı oluşturup yapıştırdıktan sonra bağlantıyı test eder. Anahtar tarayıcı depolamasında saklanır ve model isteğinde uygulama proxy'si üzerinden sağlayıcıya gider. Sağlayıcıların ücretsiz kotası ve kayıt şartları değişebilir; ücretsiz erişim garantisi verilmez. **Sunucu anahtarı kasası kapalıdır.**
+
+| Sağlayıcı | Not | Anahtar sayfası |
 |---|---|---|
-| Groq · OpenRouter · Gemini | Ücretsiz katmanlar | [groq.com/keys](https://console.groq.com/keys) · [openrouter.ai/keys](https://openrouter.ai/keys) · [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
-| OpenAI · DeepSeek | Ücretli | platform sayfaları |
-| Pollinations | Ücretsiz, anahtarsız | gerekmez |
+| Groq | Erişim ve kota sağlayıcı koşullarına bağlı | [groq.com/keys](https://console.groq.com/keys) |
+| Google Gemini | Erişim ve kota sağlayıcı koşullarına bağlı | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| OpenRouter | Bir model yönlendiricisidir; model üreticisi değildir | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| NVIDIA NIM · DeepSeek · Mistral · Arena | Model ve kota bilgilerini sağlayıcıdan doğrula; yönlendiricilerde model üreticisini ayrıca kontrol et | Sağlayıcı paneli |
+| Pollinations | Anahtarsız paylaşımlı tek havuz; farklı sağlayıcı çeşitliliği sağlamaz | gerekmez |
 | Ollama · LM Studio · 9Router | Yerel | gerekmez (`KONSUL_LOCAL_PORTS` içinde) |
+
+**Ses:** Kartlardaki **Dinle** düğmesi ve isteğe bağlı otomatik okuma, yapılandırılmış TTS API'sini kullanır; API yapılandırılmamışsa tarayıcının Türkçe sesine döner. İsteğe bağlı OpenAI-uyumlu TTS API için `.env.example` içindeki `KONSUL_TTS_BASE_URL`, `KONSUL_TTS_API_KEY`, `KONSUL_TTS_MODEL` ve gerekirse koltuk seslerini eşleyen `KONSUL_TTS_VOICE_MAP` ayarlarını kullan. API anahtarı sunucu ortamında tutulur; TTS istek sayısı ve karakterleri sınırlıdır. Ses üretimi ayrı bir hizmettir, model sağlayıcısını değiştirmez.
 
 ---
 
-## ✅ Testler (güncel sonuç)
+## ✅ Testler (2026-12-12 doğrulaması)
 
 ```bash
 bash tests/run_all.sh
 ```
 
-| Paket | İçerik | Sonuç |
+| Paket | Kapsam | Sonuç |
 |---|---|---|
-| jsdom ana sayfa | demo, sıra, yanıt işaretleri, **arşiv 0 yazma**, owner token, G koltuğu, uyarılar, yazım | **49/49** |
-| `test_archive_lock.py` | classic uyum, 403/404 kilitleri, liste filtresi, sha256, persist, **hafıza sızıntısı**, **devralma**, health işaretleri | **10/10** |
-| Nörodinamik | karakter/oturum izolasyonu, bellek sürekliliği | **11/11** |
-| E2E kâsa | gerçek uvicorn + mock upstream | **21/21** |
-| Hız sınırı | 429 + Retry-After | **Yeşil** |
+| Ana sayfa jsdom | demo, canlı sıra, arşiv gizliliği, özel koltuklar ve aynı sağlayıcıyla başlatma engeli | **91/91** |
+| Faz 14 / Faz 15 | yanıt denetimi, sınırlı onarım ve canlı entegrasyon | **6/6 + 6/6** |
+| E2E güvenlik + BYOK | eski kasa uçları 410, POST ping, URL anahtar reddi, SSRF, provider/model kimliği, mock TTS ve TTS kotası | **22/22** |
+| Diğer regresyonlar | Faz 12, nörodinamik, arşiv sahipliği, Faz 4–7 ve hız sınırı | **Yeşil** |
+| Tam paket | `tests/run_all.sh` | **✅ TÜMÜ YEŞİL** |
 
-**Toplam: ✅ TÜM PAKET YEŞİL.** (Eski `tests/dom/test6,7,test_onboarding…` dosyaları v1.3 arayüzüne yazılmıştır; değişiklik öncesi de kırmızıydı, tarihçe için korunur — güncel kapsam `test_home_experience.js`.)
+TTS testi sahte upstream kullanır; gerçek TTS hesabı, gerçek sağlayıcı A/B kalitesi veya canlı ses üretimi bu doğrulamaya dahil değildir. İlk çalıştırmada `tests/run_all.sh`, eksik jsdom bağımlılığını `tests/` altına kurar. Eski `tests/dom/test6,7,test_onboarding…` dosyaları tarihsel arayüz içindir; güncel ana sayfa kapsamı `test_home_experience.js`.
 
 ---
 
@@ -134,6 +140,9 @@ bash tests/run_all.sh
 | 5 | İlk adım + paylaşım + 48 saat hatırlatma | ✅ Kodda — [`FAZ5_DURUM.md`](FAZ5_DURUM.md) |
 | 6 | Keşif sayfaları (4 konu + sitemap) | ✅ Kodda — [`FAZ6_DURUM.md`](FAZ6_DURUM.md) |
 | 7 | İddia etiketleri, kalite ölçümü, veri kontrol paneli | ✅ Kodda — [`FAZ7_DURUM.md`](FAZ7_DURUM.md) |
+| 14 | Yanıt, kanıt ve strateji denetimi | ✅ Kod/test — [`FAZ14_DURUM.md`](FAZ14_DURUM.md) |
+| 15 | Canlı yanıt denetimi ve sınırlı onarım | ✅ Kod/test — [`FAZ15_DURUM.md`](FAZ15_DURUM.md) |
+| 16 | Sağlayıcı doğruluğu, güvenli BYOK, sesli masa | ✅ Kod/test — [`FAZ16_DURUM.md`](FAZ16_DURUM.md) |
 
 **Sıra disiplini:** Önce Faz 0–1, sonra 2–3. Her fazda teslimat: incelenen/değişen dosyalar, test komutları ve sonuçları, canlı doğrulama durumu, tamamlanan/kısmen/açık işler.
 
@@ -155,7 +164,9 @@ bash tests/run_all.sh
 | Yöntem | Yol | Görev |
 |---|---|---|
 | GET | `/api/health` | Sağlık + `commit` + `features` |
-| POST | `/api/chat` · `/api/chat/stream` | Model çağrısı (SSE akış); bilişsel direktif eklenir |
+| POST | `/api/chat` · `/api/chat/stream` | Model çağrısı (SSE); bilişsel direktif eklenir, sağlayıcı/model kimliği döner; yedek sağlayıcı varsayılan olarak kapalıdır |
+| POST | `/api/ping` | Sağlayıcı bağlantı testi; API anahtarı yalnızca JSON gövdesinde kabul edilir |
+| POST | `/api/tts` | İsteğe bağlı TTS proxy; yapılandırılmış TTS anahtarı sunucuda kalır, ses verisi saklanmaz |
 | POST | `/api/session/start` | Oturum aç (`owner_token` ile kilitli) — mevcut kayda dokunmaz |
 | POST | `/api/session/record_message` · `/conclude` | Tutanak yazımı — `X-Owner-Token` zorunlu (kilitliyse) |
 | GET | `/api/sessions` · `/api/reports` | Liste — token sahibi yalnızca kendi kayıtlarını görür |

@@ -383,7 +383,7 @@
       <!-- Açılır Uzman Kadrosu & Gelişmiş Masa Ayarları Paneli (Varsayılan kapalı, tek tıkla açılır) -->
       <div id="expertsPanel" class="hidden pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-3 fade-in">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-xs text-slate-500 dark:text-slate-400">İstediğin uzmanı masadan kaldırabilir veya her koltuğa farklı ücretsiz yapay zeka atayabilirsin.</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">İstediğin uzmanı masadan kaldırabilir veya koltuk sağlayıcı/model ayarlarını değiştirebilirsin.</p>
           <div class="flex items-center gap-3">
             <button id="addCustomSeatBtn" type="button" class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
               + Kendi katılımcını ekle
@@ -433,6 +433,17 @@
         </button>
       </div>
 
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl px-3 py-2.5">
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <input id="autoListenToggle" type="checkbox" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500" />
+          Her yeni sözü sırayla seslendir
+        </label>
+        <div class="flex items-center gap-2">
+          <span id="ttsModeNote" class="text-[11px] text-slate-500 dark:text-slate-400">İsteğe bağlı · metin ekranda kalır</span>
+          <button id="stopSpeechBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">Sesi durdur</button>
+        </div>
+      </div>
+
       <!-- Masanın Çıktısı (Karar Hakemi bitirince en üstte görünür) -->
       <div id="verdictCard" class="hidden bg-gradient-to-br from-indigo-50/90 via-white to-emerald-50/60 dark:from-indigo-950/40 dark:via-slate-900 dark:to-emerald-950/25 border border-indigo-200/90 dark:border-indigo-500/30 rounded-2xl p-4 sm:p-6 shadow-sm space-y-3 fade-in">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -448,6 +459,9 @@
           <button id="copyVerdictBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition">
             <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             Çıktıyı Kopyala
+          </button>
+          <button id="speakVerdictBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 transition">
+            🔊 Çıktıyı Dinle
           </button>
           <button id="shareVerdictBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-200 dark:bg-amber-500/15 dark:border-amber-500/30 text-amber-700 dark:text-amber-200 transition">
             <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
@@ -683,7 +697,7 @@
       <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Yapay Zeka Sağlayıcıları</h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400">İster tek bir çoklu sağlayıcıyla tüm koltukları bağla, ister 5 koltuğa 5 ayrı ücretsiz API ekle.</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Hızlı kurulum tek sağlayıcıdır. Gerçek çoklu model oturumunda masadaki tüm model koltukları—moderatör, tartışmacılar, nörodinamik koltuk, özel katılımcılar ve hakem—ayrı sağlayıcı/model kullanmalı.</p>
         </div>
         <button id="closeProvidersBtn" type="button" aria-label="Kapat" class="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-slate-800 transition">
           <i data-lucide="x" class="w-5 h-5"></i>
@@ -693,10 +707,10 @@
       <!-- Modal İçi 2 Sekme -->
       <div class="px-5 pt-3 flex gap-2 border-b border-slate-200/80 dark:border-slate-800">
         <button data-ptab="quick" type="button" class="ptab-btn pb-2.5 px-1 text-xs sm:text-sm font-bold border-b-2 border-brand-600 text-brand-600 dark:text-indigo-400">
-          Hızlı Kurulum (Tek Anahtarla Hepsi)
+          Hızlı Kurulum (Tek Sağlayıcı)
         </button>
         <button data-ptab="seats" type="button" class="ptab-btn pb-2.5 px-1 text-xs sm:text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">
-          Her Koltuğa Ayrı Sağlayıcı (5 Koltuk)
+          Her Koltuğa Ayrı Sağlayıcı
         </button>
       </div>
 
@@ -726,12 +740,12 @@
 
         <!-- Alt Sekme 2: Her Koltuğa Ayrı Sağlayıcı -->
         <div id="ptab-seats" class="hidden space-y-3">
-          <p class="text-xs text-slate-600 dark:text-slate-400">Her koltuğa farklı bir ücretsiz sağlayıcı (Groq, Google Gemini, OpenRouter, NVIDIA, Mistral) seçip kendi anahtarını ekleyebilirsin. <strong>Anahtarların yalnızca senin tarayıcında saklanır, sunucuda tutulmaz ve başka kimseyle paylaşılmaz.</strong></p>
+          <p class="text-xs text-slate-600 dark:text-slate-400">Moderatör dahil masadaki her model koltuğu için ayrı sağlayıcı ve model bağla; ücretsiz erişim koşulları değişebilir. <strong>Anahtar tarayıcıda saklanır, ancak istek sırasında bu uygulamanın sunucusundan seçtiğin sağlayıcıya iletilir; uygulama sunucusunda kalıcı olarak saklanmaz.</strong></p>
           <div id="perSeatConfigList" class="space-y-3"></div>
         </div>
 
         <div class="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-          <span>🔒 Anahtarların yalnızca bu tarayıcıda tutulur, kimseyle paylaşılmaz.</span>
+          <span>🔐 Anahtarlar tarayıcıda saklanır; model çağrısında uygulama sunucusundan sağlayıcıya iletilir. Bu akışta sunucuda kalıcı saklanmaz.</span>
           <div class="flex items-center gap-3">
             <button id="clearAllLocalKeysBtn" type="button" class="text-rose-500 hover:text-rose-600 font-semibold">Anahtarlarımı Temizle</button>
             <a href="/classic" class="hover:text-slate-600 dark:hover:text-slate-300 underline">Eski konsol</a>
@@ -879,7 +893,9 @@
       charactersById: {},
       providersCatalog: [],
       seatStatus: {},
+      serverSeatStatus: {},
       serverPoolCount: 0,
+      ttsApiConfigured: false,
       quickSelectedProviderId: "openrouter",
       isRunning: false,
       runId: 0,
@@ -1176,16 +1192,16 @@
         low.includes("http 429") ||
         low.includes("http 402")
       ) {
-        return "Ücretsiz deneme havuzu şu an yoğun veya bekleme sınırında. Birkaç saniye sonra tekrar deneyebilir ya da sağ üstten 10 saniyede kendi ücretsiz API anahtarını (Groq / Gemini / OpenRouter) bağlayarak kesintisiz devam edebilirsin.";
+        return "Paylaşımlı deneme havuzu yoğun. Tekrar deneyebilir veya her model koltuğu için ayrı sağlayıcı/model anahtarı bağlayabilirsin; ücretsiz erişim koşulları değişir.";
       }
       if (errCode === "pool_timeout" || low.includes("zaman aşımı") || low.includes("timeout")) {
-        return "Model yanıtı zaman aşımına uğradı (25 sn). Tekrar deneyebilir veya daha hızlı yanıt için kendi ücretsiz API anahtarını (Groq / Gemini) bağlayabilirsin.";
+        return "Model yanıtı zaman aşımına uğradı (25 sn). Tekrar dene veya bağlı sağlayıcının durumunu kontrol et.";
       }
       if (low.includes("http 401") || low.includes("http 403") || errCode === "auth_error") {
-        return "API anahtarı geçersiz veya yetkisiz görünüyor. Sağ üstteki 'Ücretsiz API Bağla' ekranından anahtarını kontrol et.";
+        return "API anahtarı geçersiz veya yetkisiz görünüyor. Sağlayıcı ayarlarından anahtarı kontrol et.";
       }
       if (txt.includes("{") && txt.includes("}") && (low.includes("\"status\"") || low.includes("\"error\""))) {
-        return "Yapay zeka sunucusu şu an geçici olarak yanıt veremedi. Birkaç saniye sonra tekrar dene ya da kendi ücretsiz API anahtarını bağla.";
+        return "Yapay zeka sunucusu şu an geçici olarak yanıt veremedi. Birkaç saniye sonra tekrar dene veya bağlı sağlayıcıları kontrol et.";
       }
       if (!txt) return "Yapay zeka sunucusu şu an yanıt veremedi. Lütfen tekrar dene.";
       return txt.length > 260 ? txt.slice(0, 257) + "..." : txt;
@@ -1224,24 +1240,36 @@
       refreshSeatStatusFromLocal();
     }
 
+    function providerIdForPersonalSeat(config) {
+      if (!config) return "unknown";
+      if (config.provider_id) return config.provider_id;
+      const catalogMatch = state.providersCatalog.find(p => p.base_url === config.base_url);
+      if (catalogMatch) return catalogMatch.id;
+      try { return "custom:" + new URL(config.base_url).hostname.toLowerCase(); }
+      catch (_) { return "unknown"; }
+    }
+
     function refreshSeatStatusFromLocal() {
       const local = loadPersonalSeats();
       const status = {};
-      ["A", "B", "C", "D", "E", "F", "K"].forEach(s => {
-        if (local[s] && local[s].api_key && local[s].base_url) {
-          const k = local[s].api_key;
+      ["A", "B", "C", "D", "E", "F", "G", "H", "K"].forEach(s => {
+        const personal = local[s];
+        if (personal && personal.api_key && personal.base_url) {
+          const k = personal.api_key;
           status[s] = {
             source: "personal",
-            provider_label: local[s].provider_name || "Kişisel API",
-            model: local[s].model || "",
+            provider_id: providerIdForPersonalSeat(personal),
+            provider_label: personal.provider_name || "Kişisel API",
+            model: personal.model || "belirtilmemiş",
             has_key: true,
             key_hint: "…" + k.slice(-4)
           };
         } else {
-          status[s] = {
+          status[s] = state.serverSeatStatus[s] || {
             source: "free_fallback",
-            provider_label: "Deneme Havuzu",
-            model: "otomatik",
+            provider_id: "pollinations",
+            provider_label: "Pollinations (tek sağlayıcı havuzu)",
+            model: "openai",
             has_key: false,
             key_hint: ""
           };
@@ -1261,19 +1289,24 @@
     // =========================================================================
     async function loadInitialData() {
       try {
-        const [charResp, provResp] = await Promise.all([
+        const [charResp, provResp, healthResp] = await Promise.all([
           fetch("/api/characters").then(r => r.json()).catch(() => ({})),
-          fetch("/api/providers").then(r => r.json()).catch(() => ({}))
+          fetch("/api/providers").then(r => r.json()).catch(() => ({})),
+          fetch("/api/health").then(r => r.json()).catch(() => ({}))
         ]);
+        state.ttsApiConfigured = healthResp.tts_api === "configured";
         if (charResp && Array.isArray(charResp.characters)) {
           charResp.characters.forEach(c => { state.charactersById[c.id] = c; });
         }
         if (provResp && provResp.ok) {
           state.providersCatalog = provResp.providers || [];
+          state.serverSeatStatus = provResp.seat_status || {};
           state.serverPoolCount = provResp.server_pool_count || 0;
         }
       } catch (_) {}
       refreshSeatStatusFromLocal();
+      const ttsNote = document.getElementById("ttsModeNote");
+      if (ttsNote) ttsNote.textContent = state.ttsApiConfigured ? "Doğal ses API'si etkin; yanıt metni ses sağlayıcısına da gider." : "Ses, cihazın Türkçe tarayıcı sesleriyle okunur; TTS API yapılandırılmamış.";
       renderTableUI();
     }
 
@@ -1284,7 +1317,7 @@
       if (customCount > 0) {
         lbl.textContent = `${customCount}/7 Kendi API'n`;
       } else {
-        lbl.textContent = "Ücretsiz API Bağla";
+        lbl.textContent = "Sağlayıcıları Bağla";
       }
     }
 
@@ -1313,6 +1346,7 @@
       const bodyPayload = {
         seat,
         use_pool: true,
+        allow_provider_fallback: false,
         messages,
         cognitive_character_id: characterId || "",
         cognitive_session_id: state.sessionId || "",
@@ -1391,7 +1425,7 @@
           const te = new Error(
             isPersonal
               ? "Model yanıtı zaman aşımına uğradı (25 sn). Tekrar dene."
-              : "Ücretsiz deneme havuzu 25 saniyede yanıt vermedi. Tekrar deneyebilir ya da sağ üstten 10 saniyede kendi ücretsiz API anahtarını (Groq / Gemini) bağlayabilirsin."
+              : "Paylaşımlı deneme havuzu 25 saniyede yanıt vermedi. Tekrar deneyebilir veya sağlayıcı bağlantılarını kontrol edebilirsin."
           );
           te.errorCode = isPersonal ? "timeout" : "pool_timeout";
           throw te;
@@ -1411,7 +1445,7 @@
         try { controller.abort(); } catch (_) {}
       }, timeoutMs);
       const personal = getPersonalSeatConfig(seat);
-      const bodyPayload = { seat, use_pool: true, messages, temperature, max_tokens: maxTokens };
+      const bodyPayload = { seat, use_pool: true, allow_provider_fallback: false, messages, temperature, max_tokens: maxTokens };
       if (personal && personal.base_url && personal.api_key) {
         bodyPayload.base_url = personal.base_url;
         bodyPayload.api_key = personal.api_key;
@@ -1649,7 +1683,7 @@
           <p class="text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">${escapeHtml(cleanMsg)}</p>
           <div class="flex flex-wrap items-center gap-2">
             ${onRetry ? `<button type="button" class="inline-retry-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-200 hover:bg-rose-50 dark:hover:bg-slate-700 transition"><i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i><span>Tekrar Dene</span></button>` : ""}
-            <button type="button" class="inline-connect-api-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white transition"><i data-lucide="key-round" class="w-3.5 h-3.5"></i><span>10 Saniyede Ücretsiz API Bağla</span></button>
+            <button type="button" class="inline-connect-api-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white transition"><i data-lucide="key-round" class="w-3.5 h-3.5"></i><span>Sağlayıcıları Bağla</span></button>
           </div>
         </div>
       `;
@@ -1701,6 +1735,9 @@
         <div class="neuro-chip hidden"></div>
         <div class="inner-voice hidden text-xs italic text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-dashed border-rose-200 dark:border-rose-500/30 rounded-xl px-3 py-2"></div>
         <div class="card-actions hidden pt-1 flex flex-wrap items-center gap-3">
+          <button type="button" class="speak-btn inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 transition" aria-label="Bu yanıtı seslendir">
+            <span aria-hidden="true">🔊</span><span>Dinle</span>
+          </button>
           <button type="button" class="elaborate-btn inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:text-brand-700 dark:text-indigo-400 dark:hover:text-indigo-300 transition">
             <i data-lucide="book-open-text" class="w-3.5 h-3.5"></i>
             <span>Daha Detaylı Anlat</span>
@@ -1717,6 +1754,11 @@
         <div class="verify-result hidden text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-700 dark:text-slate-300 whitespace-pre-line"></div>
       `;
       container.appendChild(card);
+      const initialStatus = state.seatStatus[seatObj.seat];
+      const providerChip = card.querySelector(".provider-chip");
+      if (initialStatus && providerChip) {
+        providerChip.textContent = [initialStatus.provider_label, initialStatus.model].filter(Boolean).join(" · ");
+      }
       return {
         card,
         bodyEl: card.querySelector(".msg-body"),
@@ -1725,11 +1767,19 @@
         neuroEl: card.querySelector(".neuro-chip"),
         innerEl: card.querySelector(".inner-voice"),
         actionsEl: card.querySelector(".card-actions"),
+        speakBtn: card.querySelector(".speak-btn"),
         elaborateBtn: card.querySelector(".elaborate-btn"),
         askSeatBtn: card.querySelector(".ask-seat-btn"),
         verifyBtn: card.querySelector(".verify-claim-btn"),
         verifyOut: card.querySelector(".verify-result")
       };
+    }
+
+    function updateProviderChip(ui, meta) {
+      if (!ui || !ui.providerEl || !meta) return;
+      const identity = [meta.provider, meta.model].filter(Boolean).join(" · ");
+      ui.providerEl.textContent = meta.provider_fallback_used ? `Yedek sağlayıcı kullanıldı: ${identity}` : identity;
+      ui.providerEl.title = `Gerçekte kullanılan model: ${identity || "bilinmiyor"}`;
     }
 
     async function runInnerVoice(seatObj, spokenText, innerEl) {
@@ -1839,8 +1889,141 @@
       } catch (_) { /* durum okunamazsa çip gizli kalır — sahte veri üretilmez */ }
     }
 
+    const AUTO_SPEECH_KEY = "ym_auto_speech_v1";
+    let autoSpeechEnabled = false;
+    let speechQueue = [];
+    let speechBusy = false;
+    let speechEpoch = 0;
+    let speechController = null;
+    let activeSpeechAudio = null;
+    let activeSpeechUrl = null;
+    let activePlaybackFinish = null;
+
+    function cleanTextForSpeech(text) {
+      let clean = String(text || "")
+        .replace(/```[\s\S]*?```/g, " Kod bloğu atlandı. ")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/^#{1,6}\s+/gm, "")
+        .replace(/^>\s?/gm, "")
+        .replace(/[ *_~|]/g, " ")
+        .replace(/\s+/g, " ").trim();
+      if (clean.length > 1800) {
+        const shortened = clean.slice(0, 1750);
+        const sentenceEnd = Math.max(shortened.lastIndexOf("."), shortened.lastIndexOf("?"), shortened.lastIndexOf("!"));
+        clean = shortened.slice(0, sentenceEnd > 900 ? sentenceEnd + 1 : 1750) + " Yanıtın devamı ekranda yazılıdır.";
+      }
+      return clean;
+    }
+
+    function enqueueSpeech(seat, text) {
+      const clean = cleanTextForSpeech(text);
+      if (!clean) return;
+      speechQueue.push({ seat: String(seat || "A").toUpperCase(), text: clean });
+      if (!speechBusy) void playSpeechQueue();
+    }
+
+    function playBrowserSpeech(text, epoch) {
+      if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") return Promise.resolve(false);
+      return new Promise(resolve => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "tr-TR";
+        const trVoice = speechSynthesis.getVoices().find(v => (v.lang || "").toLowerCase().startsWith("tr"));
+        if (trVoice) utterance.voice = trVoice;
+        let settled = false;
+        const done = value => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (activePlaybackFinish === cancel) activePlaybackFinish = null;
+          resolve(value);
+        };
+        const timer = setTimeout(() => done(false), 90000);
+        const cancel = () => done(false);
+        activePlaybackFinish = cancel;
+        utterance.onend = () => done(epoch === speechEpoch);
+        utterance.onerror = () => done(false);
+        speechSynthesis.speak(utterance);
+      });
+    }
+
+    async function playSpeechQueue() {
+      if (speechBusy) return;
+      speechBusy = true;
+      const myEpoch = speechEpoch;
+      while (speechQueue.length && myEpoch === speechEpoch) {
+        const item = speechQueue.shift();
+        let playedByApi = false;
+        try {
+          speechController = new AbortController();
+          const response = await fetch("/api/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: speechController.signal,
+            body: JSON.stringify(item)
+          });
+          const contentType = (response.headers.get("content-type") || "").toLowerCase();
+          if (response.ok && contentType.startsWith("audio/")) {
+            const blob = await response.blob();
+            if (myEpoch !== speechEpoch) break;
+            activeSpeechUrl = URL.createObjectURL(blob);
+            activeSpeechAudio = new Audio(activeSpeechUrl);
+            await new Promise((resolve, reject) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                if (activePlaybackFinish === finish) activePlaybackFinish = null;
+                resolve();
+              };
+              const fail = error => {
+                if (settled) return;
+                settled = true;
+                if (activePlaybackFinish === finish) activePlaybackFinish = null;
+                reject(error);
+              };
+              activePlaybackFinish = finish;
+              activeSpeechAudio.onended = finish;
+              activeSpeechAudio.onerror = () => fail(new Error("audio playback failed"));
+              activeSpeechAudio.play().catch(fail);
+            });
+            playedByApi = true;
+            if (activeSpeechUrl) URL.revokeObjectURL(activeSpeechUrl);
+            activeSpeechUrl = null;
+            activeSpeechAudio = null;
+          }
+        } catch (_) {
+          if (myEpoch !== speechEpoch) break;
+        } finally {
+          speechController = null;
+        }
+        if (!playedByApi && myEpoch === speechEpoch) {
+          const playedByBrowser = await playBrowserSpeech(item.text, myEpoch);
+          if (!playedByBrowser && myEpoch === speechEpoch) showToast("Sesli okuma bu tarayıcıda kullanılamıyor.");
+        }
+      }
+      if (myEpoch === speechEpoch) speechBusy = false;
+    }
+
+    function stopSpeechPlayback() {
+      speechEpoch += 1;
+      speechQueue = [];
+      if (speechController) speechController.abort();
+      speechController = null;
+      if (activeSpeechAudio) { activeSpeechAudio.pause(); activeSpeechAudio.src = ""; }
+      activeSpeechAudio = null;
+      if (activeSpeechUrl) URL.revokeObjectURL(activeSpeechUrl);
+      activeSpeechUrl = null;
+      if (activePlaybackFinish) activePlaybackFinish();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      speechBusy = false;
+    }
+
     function bindCardActionButtons(ui, seatObj, cleanText) {
       ui.actionsEl.classList.remove("hidden");
+      ui.speakBtn.addEventListener("click", () => enqueueSpeech(seatObj.seat, cleanText));
+      if (autoSpeechEnabled) enqueueSpeech(seatObj.seat, cleanText);
       ui.elaborateBtn.addEventListener("click", () => {
         askSeatElaborate(seatObj, cleanText);
       });
@@ -1931,7 +2114,7 @@
           characterId: seatObj.id,
           messages,
           maxTokens: 820,
-          onMeta: meta => { if (meta && meta.provider) ui.providerEl.textContent = meta.provider; },
+          onMeta: meta => updateProviderChip(ui, meta),
           onDelta: txt => { if (state.runId === myRun) ui.bodyEl.textContent = txt; }
         });
         if (state.runId !== myRun) return;
@@ -1977,7 +2160,7 @@
           characterId: seatObj.id,
           messages,
           maxTokens: 450,
-          onMeta: meta => { if (meta && meta.provider) ui.providerEl.textContent = meta.provider; },
+          onMeta: meta => updateProviderChip(ui, meta),
           onDelta: txt => { if (state.runId === myRun) ui.bodyEl.textContent = txt; }
         });
         if (state.runId !== myRun) return;
@@ -2021,8 +2204,8 @@
         if (sharedPoolBlocked && !hasPersonalKey) {
           failCount += 1;
           const fallbackMsg = sharedPoolBlockReason === "daily_trial_limit"
-            ? (sharedPoolBlockMsg || "Bugünkü 2 ücretsiz tam oturum hakkını kullandın. Yarın hakkın yenilenir; hemen devam etmek için sağ üstteki 'Ücretsiz API Bağla' düğmesinden kendi ücretsiz Groq veya Google Gemini anahtarını bağlayabilirsin.")
-            : "Ücretsiz deneme havuzu arka arkaya gelen istekleri kısıtladığı için bu uzman beklemeye alındı. Kendi ücretsiz Groq / Gemini anahtarını bağlayarak veya biraz sonra Tekrar Dene'ye basarak bu koltuğu hemen konuşturabilirsin.";
+            ? (sharedPoolBlockMsg || "Bugünkü paylaşımlı deneme hakkını kullandın. Yarın tekrar dene veya tartışmacı koltuklarına ayrı sağlayıcı/model anahtarı bağla; ücretsiz erişim koşulları sağlayıcıya bağlıdır.")
+            : "Paylaşımlı deneme havuzu arka arkaya gelen istekleri sınırladı. Tekrar deneyebilir veya ilgili koltuğa ayrı sağlayıcı/model anahtarı bağlayabilirsin.";
           renderInlineErrorBox(
             ui.bodyEl,
             fallbackMsg,
@@ -2054,9 +2237,7 @@
             characterId: s.id,
             messages,
             maxTokens: 450,
-            onMeta: meta => {
-              if (meta && meta.provider) ui.providerEl.textContent = meta.provider;
-            },
+            onMeta: meta => updateProviderChip(ui, meta),
             onDelta: txt => { if (state.runId === myRun) ui.bodyEl.textContent = txt; }
           });
           if (state.runId !== myRun) break;
@@ -2134,7 +2315,7 @@
             { role: "system", content: getExpertSystemPrompt(mod) },
             { role: "user", content: userContent }
           ],
-          onMeta: meta => { if (meta && meta.provider) ui.providerEl.textContent = meta.provider; },
+          onMeta: meta => updateProviderChip(ui, meta),
           onDelta: txt => { if (state.runId === myRun) ui.bodyEl.textContent = txt; }
         });
         if (state.runId !== myRun) return null;
@@ -2335,6 +2516,29 @@
       card.classList.remove("hidden");
     }
 
+    function validatePrimaryProviderDiversity() {
+      // Every model-backed chair in the live table, including moderator,
+      // neuro seat, custom participants, and final judge, must be distinct.
+      const requiredSeats = [...new Set(activeSeatsList().map(s => s.seat).concat("K"))];
+      const assignments = requiredSeats.map(seat => {
+        const personal = getPersonalSeatConfig(seat);
+        const status = state.seatStatus[seat] || state.serverSeatStatus[seat] || {};
+        return {
+          seat,
+          providerId: personal ? providerIdForPersonalSeat(personal) : (status.provider_id || "unknown"),
+          model: String((personal && personal.model) || status.model || "").trim().toLowerCase(),
+          label: status.provider_label || "bilinmiyor"
+        };
+      });
+      const providerIds = assignments.map(a => a.providerId);
+      const modelIds = assignments.map(a => a.model);
+      const valid = assignments.length >= 2
+        && assignments.every(a => a.providerId !== "unknown" && a.model && a.model !== "otomatik")
+        && new Set(providerIds).size === requiredSeats.length
+        && new Set(modelIds).size === requiredSeats.length;
+      return { valid, assignments };
+    }
+
     async function startDebate(rawQuestion) {
       const question = (rawQuestion || "").trim();
       if (!question) {
@@ -2343,6 +2547,21 @@
         return;
       }
       if (state.isRunning) return;
+      if (!state.demo) {
+        const diversity = validatePrimaryProviderDiversity();
+        if (!diversity.valid) {
+          const distinctProviders = new Set(diversity.assignments.map(a => a.providerId)).size;
+          const catalogProviderCount = new Set(state.providersCatalog.map(p => p.id)).size;
+          const capacityNote = diversity.assignments.length > catalogProviderCount
+            ? ` Katalogda ${catalogProviderCount} sağlayıcı var; bazı isteğe bağlı koltukları kaldır veya katalog sağlayıcılarını genişlet.`
+            : "";
+          showToast(`Çoklu sağlayıcı şartı sağlanmadı: ${diversity.assignments.length} model koltuğunun her biri farklı sağlayıcı ve model kullanmalı. Şu an ${distinctProviders}/${diversity.assignments.length}.${capacityNote}`);
+          openProvidersModal();
+          const distinctTab = document.querySelector('.ptab-btn[data-ptab="seats"]');
+          if (distinctTab) distinctTab.click();
+          return;
+        }
+      }
 
       const myRun = cancelActiveRun();
       const tbl = currentTable();
@@ -2424,8 +2643,8 @@
           renderInlineErrorBox(
             verdictBody,
             isDailyLimit
-              ? (roundRes.sharedPoolBlockMsg || "Bugünkü 2 ücretsiz tam oturum hakkını kullandın. Yarın hakkın yenilenir; hemen devam etmek için sağ üstteki 'Ücretsiz API Bağla' düğmesinden kendi ücretsiz Groq veya Google Gemini anahtarını bağlayabilirsin.")
-              : "Ücretsiz deneme havuzu yoğunluk sınırına ulaştığı için Hakem özeti beklemeye alındı. Kendi ücretsiz Groq / Gemini anahtarını bağlayıp veya biraz sonra Tekrar Dene'ye basarak özeti hemen alabilirsin.",
+              ? (roundRes.sharedPoolBlockMsg || "Bugünkü paylaşımlı deneme hakkını kullandın. Yarın tekrar dene veya hakem koltuğuna ayrı sağlayıcı/model anahtarı bağla; ücretsiz erişim koşulları sağlayıcıya bağlıdır.")
+              : "Paylaşımlı deneme havuzu yoğunluk sınırına ulaştı. Tekrar dene veya hakem koltuğuna ayrı sağlayıcı/model anahtarı bağla.",
             isDailyLimit ? null : () => triggerRefreshVerdict()
           );
           setRunningUI(
@@ -2744,11 +2963,7 @@
           }">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-bold text-slate-900 dark:text-white">${escapeHtml(p.name)}</span>
-              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                p.free
-                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-                  : "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
-              }">${escapeHtml(p.badge)}</span>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">${escapeHtml(p.badge)}</span>
             </div>
             <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${escapeHtml(p.note)}</p>
             <div class="mt-2 flex items-center justify-between">
@@ -2774,11 +2989,11 @@
       if (sel) {
         document.getElementById("quickSelectedName").textContent = sel.name;
         document.getElementById("quickSelectedNote").textContent = sel.multi_model
-          ? `${sel.note} Tüm masaya uyguladığında her koltuğa otomatik farklı bir model atanır.`
-          : sel.note;
+          ? `${sel.note} Hızlı kurulum aynı sağlayıcıyı kullanır; farklı model seçmek farklı API sağlayıcısı anlamına gelmez.`
+          : `${sel.note} Ücretsiz erişim ve kota koşulları sağlayıcıya göre değişir.`;
         const link = document.getElementById("quickKeyLink");
         link.href = sel.key_url;
-        link.querySelector("span").textContent = sel.free ? "Ücretsiz Anahtar Al" : "Anahtar Sayfasına Git";
+        link.querySelector("span").textContent = "Sağlayıcı Anahtar Sayfası";
       }
 
       // Koltuk bazlı satırlar (A, B, C, D, K)
@@ -2794,9 +3009,13 @@
         { seat: "K", title: "Karar Hakemi (Çıktı)" }
       ];
       const perSeatEl = document.getElementById("perSeatConfigList");
+      const coreProviderDefaults = { A: "groq", B: "gemini", C: "openrouter", D: "nvidia", E: "deepseek", F: "arena", K: "mistral" };
       perSeatEl.innerHTML = seatLabels.map((item, idx) => {
         const st = state.seatStatus[item.seat] || {};
-        const defProv = list[idx % Math.max(1, list.length)] || { id: "groq", models: ["qwen/qwen3.8-27b"], key_url: "https://console.groq.com/keys" };
+        const personal = getPersonalSeatConfig(item.seat);
+        const preferredId = (personal && personal.provider_id) || (coreProviderDefaults[item.seat]) || st.provider_id;
+        const defProv = list.find(p => p.id === preferredId) || list[idx % Math.max(1, list.length)] || { id: "groq", models: ["qwen/qwen3.8-27b"], key_url: "https://console.groq.com/keys" };
+        const selectedModel = (personal && personal.model) || st.model || defProv.default_model;
         return `
           <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2 bg-slate-50/50 dark:bg-slate-800/40" data-seat-row="${item.seat}">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2807,10 +3026,10 @@
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <select class="seat-prov-sel rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white">
-                ${list.map(p => `<option value="${p.id}" ${p.id === defProv.id ? "selected" : ""}>${escapeHtml(p.name)} (${p.free ? "Ücretsiz" : "Çoklu"})</option>`).join("")}
+                ${list.map(p => `<option value="${p.id}" ${p.id === defProv.id ? "selected" : ""}>${escapeHtml(p.name)} · erişim koşulları sağlayıcıya bağlı</option>`).join("")}
               </select>
               <select class="seat-model-sel rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white">
-                ${(defProv.models || []).map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("")}
+                ${(defProv.models || []).map(m => `<option value="${escapeHtml(m)}" ${m === selectedModel ? "selected" : ""}>${escapeHtml(m)}</option>`).join("")}
               </select>
               <input type="password" autocomplete="off" placeholder="API Anahtarı" class="seat-key-inp rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white" />
             </div>
@@ -2845,7 +3064,11 @@
           const p = list.find(x => x.id === provSel.value);
           const key = keyInp.value.trim();
           if (!p || !key) { showToast("Önce API anahtarını yapıştır."); return; }
-          const ping = await fetch(`/api/ping?url=${encodeURIComponent(p.base_url)}&key=${encodeURIComponent(key)}`).then(x => x.json()).catch(() => ({ ok: true }));
+          const ping = await fetch("/api/ping", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: p.base_url, key })
+          }).then(x => x.json()).catch(() => ({ ok: false, error: "Bağlantı testi yapılamadı." }));
           if (ping && ping.ok === false) {
             showToast(`Anahtar doğrulanamadı: ${ping.error || "geçersiz anahtar"}`);
             return;
@@ -2885,7 +3108,11 @@
       }
       statusEl.textContent = "Anahtarın test ediliyor...";
       try {
-        const ping = await fetch(`/api/ping?url=${encodeURIComponent(sel.base_url)}&key=${encodeURIComponent(key)}`).then(r => r.json());
+        const ping = await fetch("/api/ping", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: sel.base_url, key })
+        }).then(r => r.json());
         if (!ping.ok) {
           statusEl.textContent = `Bağlantı başarısız: ${ping.error || "Anahtar geçersiz olabilir."}`;
           return;
@@ -2903,7 +3130,7 @@
           });
         }
         document.getElementById("quickApiKeyInput").value = "";
-        statusEl.textContent = `Tamam! Kendi ${sel.name} anahtarın sadece bu tarayıcıda 5 koltuğa bağlandı${sel.multi_model ? " (her koltuğa ayrı model atandı)" : ""}.`;
+        statusEl.textContent = `Tamam! ${sel.name} anahtarı 5 koltuğa bağlandı. Bu hızlı kurulum tek API sağlayıcısı kullanır${sel.multi_model ? "; modeller farklı olabilir, sağlayıcı aynı kalır" : ""}.`;
         showToast(`${sel.name} anahtarın kendi tarayıcına kaydedildi!`);
         renderTableUI();
         renderProvidersModal();
@@ -3139,6 +3366,16 @@
       try { localStorage.setItem("ym_theme", document.documentElement.classList.contains("dark") ? "dark" : "light"); } catch (_) {}
     });
 
+    const autoListenToggle = document.getElementById("autoListenToggle");
+    try { autoSpeechEnabled = localStorage.getItem(AUTO_SPEECH_KEY) === "1"; } catch (_) {}
+    autoListenToggle.checked = autoSpeechEnabled;
+    autoListenToggle.addEventListener("change", () => {
+      autoSpeechEnabled = autoListenToggle.checked;
+      try { localStorage.setItem(AUTO_SPEECH_KEY, autoSpeechEnabled ? "1" : "0"); } catch (_) {}
+      if (!autoSpeechEnabled) stopSpeechPlayback();
+    });
+    document.getElementById("stopSpeechBtn").addEventListener("click", stopSpeechPlayback);
+
     document.getElementById("toggleExpertsBtn").addEventListener("click", () => {
       document.getElementById("expertsPanel").classList.toggle("hidden");
     });
@@ -3283,6 +3520,12 @@
       } catch (_) {
         showToast("Kopyalanamadı.");
       }
+    });
+    document.getElementById("speakVerdictBtn").addEventListener("click", () => {
+      const structured = document.getElementById("outcomeSections");
+      const body = document.getElementById("verdictBody");
+      const text = structured && !structured.classList.contains("hidden") ? structured.textContent : (body ? body.textContent : "");
+      enqueueSpeech("K", text);
     });
 
     document.getElementById("dataOverviewBtn").addEventListener("click", async () => {
