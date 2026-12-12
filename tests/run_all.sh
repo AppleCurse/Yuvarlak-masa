@@ -35,6 +35,7 @@ run "nörodinamik: canlı bağlama duyarlı deneyim izleri" "$PY" test_live_expe
 run "nörodinamik: kanıta dayalı öz değerlendirme" "$PY" test_reflection.py
 run "faz12: kullanıcı hedefi ve görev ilerlemesi" "$PY" test_faz12_goal_progress.py
 run "faz14: yanıt, kanıt ve strateji denetimi" "$PY" test_faz14_response_audit.py
+run "faz15: otonom denetim ve düzeltme motoru" "$PY" test_faz15_autonomous_audit.py
 run "faz4: beğeni/kanıt ayrımı + tahmin geriye değerlendirmesi" "$PY" test_faz4_backtest.py
 run "faz5: paylaşılabilir karar linki (sahiplik + sızıntı yok)" "$PY" test_faz5_share.py
 run "faz6: keşif sayfaları + sitemap" "$PY" test_faz6_topics.py

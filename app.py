@@ -33,6 +33,7 @@
 
 import asyncio
 import ipaddress
+import time
 import json
 import os
 import re
@@ -141,7 +142,7 @@ _HTTP: httpx.AsyncClient | None = None
 
 def _get_http() -> httpx.AsyncClient:
     global _HTTP
-    if _HTTP is None:
+    if _HTTP is None or _HTTP.is_closed:
         _HTTP = httpx.AsyncClient(timeout=CLIENT_TIMEOUT)
     return _HTTP
 
@@ -153,6 +154,7 @@ async def lifespan(_app: FastAPI):
     global _HTTP
     if _HTTP is not None:
         await _HTTP.aclose()
+        _HTTP = None
         _HTTP = None
 
 
@@ -705,6 +707,7 @@ class ChatPayload(BaseModel):
     messages: list[dict] = Field(default_factory=list)
     cognitive_character_id: str = Field(default="", max_length=200)
     cognitive_session_id: str = Field(default="", max_length=200)
+    auto_audit: bool = True
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(default=520, ge=0, le=2048)
 
@@ -891,6 +894,138 @@ async def credentials_delete(seat: str):
     return {"ok": ok, "seat": seat, "deleted": ok}
 
 
+def _extract_usage_telemetry(data: dict) -> dict:
+    """Extract token/cost telemetry if reported by upstream; never invent missing values."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+            "cost_usd": None,
+        }
+
+    def _opt_int(key: str):
+        val = usage.get(key)
+        return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+    raw_cost = usage.get("cost_usd", usage.get("cost", usage.get("total_cost")))
+    cost_usd = (
+        float(raw_cost)
+        if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
+        else None
+    )
+    return {
+        "prompt_tokens": _opt_int("prompt_tokens"),
+        "completion_tokens": _opt_int("completion_tokens"),
+        "total_tokens": _opt_int("total_tokens"),
+        "cost_usd": cost_usd,
+    }
+
+
+async def _call_upstream_once(
+    t_base: str,
+    t_key: str,
+    t_model: str,
+    t_label: str,
+    messages: list[dict],
+    temperature: float,
+    max_tokens: int,
+) -> dict:
+    """Execute one non-streaming upstream chat completion call and capture honest telemetry."""
+    body: dict = {
+        "model": t_model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": False,
+    }
+    if max_tokens and max_tokens > 0:
+        body["max_tokens"] = max_tokens
+    req_timeout_s = 22.0 if _is_pollinations(t_base) else 28.0
+    t0 = time.perf_counter()
+    resp = None
+    max_tries = 2
+    async with _pollinations_guard(t_base, max_wait=10.0):
+        for attempt in range(max_tries):
+            resp = await asyncio.wait_for(
+                _get_http().post(
+                    _clean_base(t_base) + "/chat/completions",
+                    json=body,
+                    headers=_auth_headers(t_key),
+                ),
+                timeout=req_timeout_s,
+            )
+            if resp.status_code in (429, 402) and attempt < max_tries - 1:
+                retry_s = _extract_retry_seconds(resp.status_code, resp.text)
+                if retry_s <= 6:
+                    await asyncio.sleep(retry_s)
+                    continue
+            break
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if resp is None or resp.status_code != 200:
+        raise RuntimeError(f"upstream_status:{resp.status_code if resp is not None else 502}")
+    data = resp.json()
+    raw_content = _strip_think_tags(data["choices"][0]["message"]["content"])
+    content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
+    usage = _extract_usage_telemetry(data)
+    return {
+        "content": content,
+        "model": t_model,
+        "provider": t_label,
+        "latency_ms": latency_ms,
+        **usage,
+    }
+
+
+async def _run_live_audit_and_repair(
+    payload: ChatPayload,
+    prepared_messages: list[dict],
+    initial_content: str,
+    *,
+    t_base: str,
+    t_key: str,
+    t_model: str,
+    t_label: str,
+    latency_ms: float | None = None,
+    usage: dict | None = None,
+) -> dict:
+    """Run autonomous audit and bounded repair (max 2) for a live council response."""
+    sid = (payload.cognitive_session_id or "").strip()
+    ctx_key = _cognitive_context_key_for_session(sid) if sid else None
+    u = usage or {}
+
+    async def _repair_callback(repair_messages: list[dict]) -> dict:
+        try:
+            return await _call_upstream_once(
+                t_base,
+                t_key,
+                t_model,
+                t_label,
+                repair_messages,
+                payload.temperature,
+                payload.max_tokens,
+            )
+        except Exception:  # noqa: BLE001
+            return {"content": "", "model": t_model, "provider": t_label}
+
+    return await neuro_bridge.run_autonomous_audit_and_repair(
+        sid,
+        initial_content,
+        messages=prepared_messages,
+        seat=payload.seat,
+        character_id=payload.cognitive_character_id,
+        context_key=ctx_key,
+        model=t_model,
+        provider=t_label,
+        latency_ms=latency_ms,
+        prompt_tokens=u.get("prompt_tokens"),
+        completion_tokens=u.get("completion_tokens"),
+        total_tokens=u.get("total_tokens"),
+        cost_usd=u.get("cost_usd"),
+        repair_fn=_repair_callback,
+    )
+
+
 @app.post("/api/chat")
 async def chat(payload: ChatPayload, request: Request):
     limited = _check_rate_limit(request)
@@ -931,6 +1066,7 @@ async def chat(payload: ChatPayload, request: Request):
             body["max_tokens"] = payload.max_tokens
         req_timeout_s = 22.0 if _is_pollinations(t_base) else 28.0
         try:
+            t0 = time.perf_counter()
             resp = None
             max_tries = 2
             async with _pollinations_guard(t_base, max_wait=10.0):
@@ -949,6 +1085,7 @@ async def chat(payload: ChatPayload, request: Request):
                             await asyncio.sleep(retry_s)
                             continue
                     break
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             if resp is None or resp.status_code != 200:
                 code = resp.status_code if resp is not None else 502
                 detail = resp.text[:400] if resp is not None else ""
@@ -959,7 +1096,33 @@ async def chat(payload: ChatPayload, request: Request):
             data = resp.json()
             raw_content = _strip_think_tags(data["choices"][0]["message"]["content"])
             content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
-            return {"ok": True, "content": content, "provider_label": t_label, "model": t_model}
+            out_payload: dict = {"ok": True, "content": content, "provider_label": t_label, "model": t_model}
+            if payload.cognitive_session_id and payload.auto_audit:
+                audit_run = await _run_live_audit_and_repair(
+                    payload,
+                    prepared_messages,
+                    content,
+                    t_base=t_base,
+                    t_key=t_key,
+                    t_model=t_model,
+                    t_label=t_label,
+                    latency_ms=latency_ms,
+                    usage=_extract_usage_telemetry(data),
+                )
+                out_payload["content"] = audit_run["final_content"]
+                out_payload["audit"] = {
+                    "audit_id": audit_run.get("audit_id"),
+                    "status": audit_run["status"],
+                    "repair_attempted": audit_run["repair_attempted"],
+                    "repair_attempts_used": audit_run["repair_attempts_used"],
+                    "repair_succeeded": audit_run["repair_succeeded"],
+                    "initial_quality": audit_run["initial_quality"],
+                    "final_quality": audit_run["final_quality"],
+                    "has_unverified_claims": audit_run["has_unverified_claims"],
+                    "comparison": audit_run["comparison"],
+                    "versions_count": len(audit_run["versions"]),
+                }
+            return out_payload
         except KeyError:
             last_err, last_code = "Yapay zeka sunucusu beklenmeyen biçimde yanıt verdi.", "invalid_response"
             if idx < len(targets) - 1:
@@ -1053,11 +1216,33 @@ async def chat_stream(payload: ChatPayload, request: Request):
 
                     yield "data: " + json.dumps({"meta": {"provider": t_label, "model": t_model}}, ensure_ascii=False) + "\n\n"
                     try:
-                        raw_content = _strip_think_tags(resp.json()["choices"][0]["message"]["content"])
+                        poll_data = resp.json()
+                        raw_content = _strip_think_tags(poll_data["choices"][0]["message"]["content"])
                         content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
                         if not content.strip():
                             raise ValueError("empty")
                         yield "data: " + json.dumps({"delta": content}, ensure_ascii=False) + "\n\n"
+                        if payload.cognitive_session_id and payload.auto_audit:
+                            audit_run = await _run_live_audit_and_repair(
+                                payload,
+                                prepared_messages,
+                                content,
+                                t_base=t_base,
+                                t_key=t_key,
+                                t_model=t_model,
+                                t_label=t_label,
+                                usage=_extract_usage_telemetry(poll_data),
+                            )
+                            if audit_run["final_content"] != content:
+                                yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
+                            yield "data: " + json.dumps({"audit": {
+                                "status": audit_run["status"],
+                                "repair_succeeded": audit_run["repair_succeeded"],
+                                "repair_attempts_used": audit_run["repair_attempts_used"],
+                                "initial_quality": audit_run["initial_quality"],
+                                "final_quality": audit_run["final_quality"],
+                                "has_unverified_claims": audit_run["has_unverified_claims"],
+                            }}, ensure_ascii=False) + "\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     except Exception:  # noqa: BLE001
@@ -1183,6 +1368,26 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     cleaned = neuro_bridge.clean_human_speech(engine.filter_persona_text(_strip_think_tags(full_raw)))
                     if cleaned != full_raw:
                         yield "data: " + json.dumps({"replace": cleaned}, ensure_ascii=False) + "\n\n"
+                    if payload.cognitive_session_id and payload.auto_audit:
+                        audit_run = await _run_live_audit_and_repair(
+                            payload,
+                            prepared_messages,
+                            cleaned,
+                            t_base=t_base,
+                            t_key=t_key,
+                            t_model=t_model,
+                            t_label=t_label,
+                        )
+                        if audit_run["final_content"] != cleaned:
+                            yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
+                        yield "data: " + json.dumps({"audit": {
+                            "status": audit_run["status"],
+                            "repair_succeeded": audit_run["repair_succeeded"],
+                            "repair_attempts_used": audit_run["repair_attempts_used"],
+                            "initial_quality": audit_run["initial_quality"],
+                            "final_quality": audit_run["final_quality"],
+                            "has_unverified_claims": audit_run["has_unverified_claims"],
+                        }}, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
                 return
             except Exception as exc:  # noqa: BLE001

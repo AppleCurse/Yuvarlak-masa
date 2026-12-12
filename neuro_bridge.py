@@ -23,11 +23,15 @@ from neurodynamic_agent.memory import WorkingMemory
 from neurodynamic_agent.policy import ActionCandidate, CuriosityPolicy
 from neurodynamic_agent.prediction import PredictionCore
 from neurodynamic_agent.response_audit import (
+    MAX_REPAIR_ATTEMPTS,
+    AttemptTelemetry,
+    AutonomousAuditResult,
     EvidenceRecord,
     PriorTurn,
     ResponseAuditReport,
     audit_response,
     compare_audits,
+    extract_user_input_evidence,
 )
 
 PURPOSE_DIRECTIVES: Dict[str, str] = {
@@ -646,6 +650,202 @@ def compare_council_revisions(
             comparison=result["comparison"],
         )
         result["audit_id"] = audit_id
+    return result
+
+
+def build_repair_messages(
+    base_messages: List[Dict[str, Any]],
+    previous_draft: str,
+    report: ResponseAuditReport,
+    *,
+    context_key: str | None = None,
+    purpose: str | None = None,
+) -> List[Dict[str, Any]]:
+    """Build a bounded, context-scoped repair prompt from audit findings."""
+    issue_lines = [f"- {i.code}: {i.detail}" for i in report.issues] or ["- genel kalite iyileştirmesi"]
+    missing_line = ", ".join(report.missing_items_ignored) if report.missing_items_ignored else "yok"
+    repair_instruction = (
+        "ÖNCEKİ YANIT BAĞIMSIZ DENETİMDEN GEÇEMEDİ. Yalnızca şu düzeltmeyi uygula:\n"
+        f"- Bağlam: {context_key or 'genel'} | Amaç: {purpose or 'belirtilmedi'}\n"
+        f"- Strateji ({report.repair_strategy.strategy_id}): {report.repair_strategy.directive}\n"
+        f"- Tespit edilen sorunlar:\n" + "\n".join(issue_lines) + "\n"
+        f"- Ele alınmamış eksik bilgiler: {missing_line}\n"
+        "- Zorunlu kural: Bağımsız kanıtı olmayan iddiaları kesin gerçek gibi sunma; "
+        "eksik bilgi ve belirsizlikleri açıkça belirt, kullanıcının verdiği bilgi ile harici kanıtı karıştırma."
+    )
+    out = [dict(m) for m in base_messages]
+    out.append({"role": "assistant", "content": previous_draft})
+    out.append({"role": "user", "content": repair_instruction})
+    return out
+
+
+async def run_autonomous_audit_and_repair(
+    session_id: str,
+    initial_content: str,
+    *,
+    messages: List[Dict[str, Any]] = (),
+    seat: str = "",
+    character_id: str = "",
+    context_key: str | None = None,
+    purpose: str | None = None,
+    model: str = "",
+    provider: str = "",
+    latency_ms: float | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    total_tokens: int | None = None,
+    cost_usd: float | None = None,
+    repair_fn: Any = None,
+    max_repairs: int = MAX_REPAIR_ATTEMPTS,
+    persist: bool = True,
+) -> Dict[str, Any]:
+    """Audit a live LLM response and run up to MAX_REPAIR_ATTEMPTS bounded repairs."""
+    import engine
+
+    sid = (session_id or "").strip()
+    capped_repairs = max(0, min(int(max_repairs), MAX_REPAIR_ATTEMPTS))
+
+    if sid and engine.session_exists(sid):
+        ext_evidence, prior_turns, session_purpose, progress = _load_session_audit_inputs(sid)
+    else:
+        ext_evidence, prior_turns, session_purpose, progress = [], [], None, None
+
+    user_evidence = extract_user_input_evidence(messages)
+    all_evidence = tuple(ext_evidence) + tuple(user_evidence)
+    effective_purpose = purpose if purpose is not None else session_purpose
+
+    initial_report = audit_response(
+        initial_content,
+        evidence=all_evidence,
+        prior_turns=prior_turns,
+        purpose=effective_purpose,
+        progress=progress,
+        context_key=context_key,
+    )
+    versions: list[AttemptTelemetry] = [
+        AttemptTelemetry(
+            attempt_index=0,
+            content=initial_content,
+            model=model,
+            provider=provider,
+            latency_ms=latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            cost_usd=cost_usd,
+            audit_report=initial_report,
+        )
+    ]
+
+    needs_repair = bool(initial_report.issues) and initial_report.repair_strategy.strategy_id != "maintain_course"
+    if not needs_repair or repair_fn is None or capped_repairs == 0:
+        has_unverified = any(
+            c.grounding_status in {"unverified", "contradicted"}
+            for c in initial_report.claims
+            if c.claim_type in {"factual_claim", "recommendation"}
+        )
+        result = AutonomousAuditResult(
+            final_content=initial_content,
+            selected_attempt_index=0,
+            repair_attempted=False,
+            repair_attempts_used=0,
+            repair_succeeded=False,
+            status="passed_initial" if not needs_repair else "repaired_no_improvement",
+            initial_report=initial_report,
+            final_report=initial_report,
+            comparison=None,
+            versions=tuple(versions),
+            has_unverified_claims=has_unverified,
+        ).to_dict()
+        if persist and sid and engine.session_exists(sid):
+            result["audit_id"] = engine.record_response_audit_run(
+                sid, seat, character_id, context_key, result,
+            )
+        return result
+
+    best_idx = 0
+    best_content = initial_content
+    best_report = initial_report
+    latest_content = initial_content
+    latest_report = initial_report
+    attempts_used = 0
+
+    for attempt_idx in range(1, capped_repairs + 1):
+        attempts_used = attempt_idx
+        repair_msgs = build_repair_messages(
+            list(messages),
+            latest_content,
+            latest_report,
+            context_key=context_key,
+            purpose=effective_purpose,
+        )
+        rep = await repair_fn(repair_msgs)
+        rep_content = str(rep.get("content") or "").strip()
+        if not rep_content:
+            break
+        rep_report = audit_response(
+            rep_content,
+            evidence=all_evidence,
+            prior_turns=prior_turns,
+            purpose=effective_purpose,
+            progress=progress,
+            context_key=context_key,
+        )
+        versions.append(
+            AttemptTelemetry(
+                attempt_index=attempt_idx,
+                content=rep_content,
+                model=str(rep.get("model") or model),
+                provider=str(rep.get("provider") or provider),
+                latency_ms=rep.get("latency_ms"),
+                prompt_tokens=rep.get("prompt_tokens"),
+                completion_tokens=rep.get("completion_tokens"),
+                total_tokens=rep.get("total_tokens"),
+                cost_usd=rep.get("cost_usd"),
+                audit_report=rep_report,
+            )
+        )
+        latest_content = rep_content
+        latest_report = rep_report
+        if rep_report.quality_score > best_report.quality_score:
+            best_idx = attempt_idx
+            best_content = rep_content
+            best_report = rep_report
+        if not rep_report.issues and rep_report.quality_score > initial_report.quality_score:
+            break
+
+    comparison = compare_audits(initial_report, best_report)
+    repair_succeeded = best_report.quality_score > initial_report.quality_score
+    if repair_succeeded:
+        status = "repaired_improved"
+    elif attempts_used >= capped_repairs:
+        status = "max_attempts_reached"
+    else:
+        status = "repaired_no_improvement"
+
+    has_unverified = any(
+        c.grounding_status in {"unverified", "contradicted"}
+        for c in best_report.claims
+        if c.claim_type in {"factual_claim", "recommendation"}
+    )
+    result = AutonomousAuditResult(
+        final_content=best_content,
+        selected_attempt_index=best_idx,
+        repair_attempted=attempts_used > 0,
+        repair_attempts_used=attempts_used,
+        repair_succeeded=repair_succeeded,
+        status=status,
+        initial_report=initial_report,
+        final_report=best_report,
+        comparison=comparison,
+        versions=tuple(versions),
+        has_unverified_claims=has_unverified,
+    ).to_dict()
+
+    if persist and sid and engine.session_exists(sid):
+        result["audit_id"] = engine.record_response_audit_run(
+            sid, seat, character_id, context_key, result,
+        )
     return result
 
 

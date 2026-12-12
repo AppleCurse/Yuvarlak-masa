@@ -267,6 +267,29 @@ def init_database():
         )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_response_audits_session ON response_audits(session_id, created_at DESC)")
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS response_revisions (
+            id TEXT PRIMARY KEY,
+            audit_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            attempt_index INTEGER NOT NULL,
+            is_selected INTEGER NOT NULL DEFAULT 0,
+            model TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT '',
+            latency_ms REAL,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            total_tokens INTEGER,
+            cost_usd REAL,
+            quality_score REAL NOT NULL,
+            content TEXT NOT NULL,
+            audit_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(audit_id) REFERENCES response_audits(id) ON DELETE CASCADE,
+            FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_response_revisions_audit ON response_revisions(audit_id, attempt_index)")
         conn.commit()
 
         # İndeksler (arşiv sorguları)
@@ -842,6 +865,85 @@ def record_response_audit(
     return audit_id
 
 
+def session_exists(session_id: str) -> bool:
+    sid = (session_id or "").strip()
+    if not sid:
+        return False
+    with get_db() as conn:
+        row = conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone()
+    return row is not None
+
+
+def record_response_audit_run(
+    session_id: str,
+    seat: str,
+    character_id: str,
+    context_key: Optional[str],
+    run_result: Dict[str, Any],
+) -> str:
+    """Persist an autonomous audit run along with initial and all revision versions."""
+    final_report = run_result.get("final_report") or {}
+    comparison = run_result.get("comparison")
+    audit_id = record_response_audit(
+        session_id=session_id,
+        seat=seat,
+        character_id=character_id,
+        context_key=context_key,
+        report=final_report,
+        comparison=comparison,
+    )
+    selected_idx = int(run_result.get("selected_attempt_index", 0))
+    versions = run_result.get("versions") or ()
+    with get_db() as conn:
+        for v in versions:
+            rev_id = f"rev-{uuid.uuid4().hex[:10]}"
+            idx = int(v.get("attempt_index", 0))
+            conn.execute(
+                "INSERT INTO response_revisions "
+                "(id, audit_id, session_id, attempt_index, is_selected, model, provider, "
+                "latency_ms, prompt_tokens, completion_tokens, total_tokens, cost_usd, "
+                "quality_score, content, audit_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    rev_id,
+                    audit_id,
+                    (session_id or "").strip(),
+                    idx,
+                    1 if idx == selected_idx else 0,
+                    str(v.get("model") or ""),
+                    str(v.get("provider") or ""),
+                    v.get("latency_ms"),
+                    v.get("prompt_tokens"),
+                    v.get("completion_tokens"),
+                    v.get("total_tokens"),
+                    v.get("cost_usd"),
+                    float(v.get("quality_score", 0.0)),
+                    str(v.get("content") or ""),
+                    json.dumps(v.get("audit") or {}, ensure_ascii=False),
+                ),
+            )
+        conn.commit()
+    return audit_id
+
+
+def get_audit_revisions(audit_id: str) -> List[Dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, audit_id, session_id, attempt_index, is_selected, model, provider, "
+            "latency_ms, prompt_tokens, completion_tokens, total_tokens, cost_usd, "
+            "quality_score, content, audit_json, created_at "
+            "FROM response_revisions WHERE audit_id=? ORDER BY attempt_index ASC",
+            ((audit_id or "").strip(),),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["is_selected"] = bool(item["is_selected"])
+        item["audit"] = json.loads(item.pop("audit_json"))
+        out.append(item)
+    return out
+
+
 def get_session_audits(session_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute(
@@ -857,6 +959,7 @@ def get_session_audits(session_id: str, limit: int = 20) -> List[Dict[str, Any]]
         item["report"] = json.loads(item.pop("report_json"))
         comp_raw = item.pop("comparison_json")
         item["comparison"] = json.loads(comp_raw) if comp_raw else None
+        item["revisions"] = get_audit_revisions(item["id"])
         out.append(item)
     return out
 

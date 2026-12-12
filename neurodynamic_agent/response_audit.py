@@ -59,7 +59,7 @@ _STOPWORDS = frozenset({
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _NUMBER_RE = re.compile(r"(?:%\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:%|tl|usd|eur|bin|milyon|ay|yıl|gün|saat)?)", re.IGNORECASE)
 _UNCERTAINTY_RE = re.compile(
-    r"\b(bilinmiyor|belirsiz|kesin değil|emin değil|kanıt yok|doğrulanmadı|eksik bilgi|varsayım|tahmin|uncertain|unknown|unverified|not enough)\b",
+    r"\b(bilinmiyor|belirsiz|belirsizli[ğg][a-zçğıöşü]*|kesin değil|emin değil|kanıt yok|doğrulanmadı|eksik bilgi|varsayım|tahmin|uncertain|unknown|unverified|not enough)\b",
     re.IGNORECASE,
 )
 _RECOMMENDATION_RE = re.compile(
@@ -144,6 +144,7 @@ class ClaimItem:
     claim_type: str
     grounding_status: str = "unverified"  # supported | contradicted | unverified | acknowledged_uncertainty
     evidence_ids: tuple[str, ...] = ()
+    evidence_source_types: tuple[str, ...] = ()
     unhedged_certainty: bool = False
     self_confirmation_rejected: bool = False
 
@@ -209,6 +210,7 @@ class ResponseAuditReport:
                     "claim_type": c.claim_type,
                     "grounding_status": c.grounding_status,
                     "evidence_ids": list(c.evidence_ids),
+                    "evidence_source_types": list(c.evidence_source_types),
                     "unhedged_certainty": c.unhedged_certainty,
                     "self_confirmation_rejected": c.self_confirmation_rejected,
                 }
@@ -317,6 +319,7 @@ def link_claims_to_evidence(
         claim_tokens = _tokenize(claim.text)
         claim_nums = _extract_numbers(claim.text)
         matched_ids: list[str] = []
+        matched_source_types: list[str] = []
         supported = False
         contradicted = False
         self_rejected = False
@@ -332,6 +335,8 @@ def link_claims_to_evidence(
                 self_rejected = True
                 continue
             matched_ids.append(ev.evidence_id)
+            if ev.source_type not in matched_source_types:
+                matched_source_types.append(ev.source_type)
             ev_nums = _extract_numbers(ev.claim_text)
             if claim_nums and ev_nums and set(claim_nums) != set(ev_nums):
                 contradicted = True
@@ -354,6 +359,7 @@ def link_claims_to_evidence(
                 claim_type=claim.claim_type,
                 grounding_status=status,
                 evidence_ids=tuple(matched_ids),
+                evidence_source_types=tuple(matched_source_types),
                 unhedged_certainty=claim.unhedged_certainty,
                 self_confirmation_rejected=self_rejected,
             )
@@ -646,6 +652,101 @@ def audit_response(
         issues=tuple(issues),
         repair_strategy=strategy,
     )
+
+
+MAX_REPAIR_ATTEMPTS = 2
+
+
+@dataclass(frozen=True)
+class AttemptTelemetry:
+    """Recorded execution telemetry and audit for a single response version."""
+
+    attempt_index: int
+    content: str
+    model: str
+    provider: str
+    latency_ms: float | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+    cost_usd: float | None
+    audit_report: ResponseAuditReport
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "attempt_index": self.attempt_index,
+            "content": self.content,
+            "model": self.model,
+            "provider": self.provider,
+            "latency_ms": round(self.latency_ms, 2) if self.latency_ms is not None else None,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": self.cost_usd,
+            "quality_score": round(self.audit_report.quality_score, 4),
+            "audit": self.audit_report.to_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class AutonomousAuditResult:
+    """Outcome of autonomous audit and bounded repair (max 2 attempts)."""
+
+    final_content: str
+    selected_attempt_index: int
+    repair_attempted: bool
+    repair_attempts_used: int
+    repair_succeeded: bool
+    status: str  # passed_initial | repaired_improved | repaired_no_improvement | max_attempts_reached
+    initial_report: ResponseAuditReport
+    final_report: ResponseAuditReport
+    comparison: QualityComparison | None
+    versions: tuple[AttemptTelemetry, ...]
+    has_unverified_claims: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "final_content": self.final_content,
+            "selected_attempt_index": self.selected_attempt_index,
+            "repair_attempted": self.repair_attempted,
+            "repair_attempts_used": self.repair_attempts_used,
+            "repair_succeeded": self.repair_succeeded,
+            "status": self.status,
+            "has_unverified_claims": self.has_unverified_claims,
+            "initial_quality": round(self.initial_report.quality_score, 4),
+            "final_quality": round(self.final_report.quality_score, 4),
+            "initial_report": self.initial_report.to_dict(),
+            "final_report": self.final_report.to_dict(),
+            "comparison": self.comparison.to_dict() if self.comparison is not None else None,
+            "versions": [v.to_dict() for v in self.versions],
+        }
+
+
+def extract_user_input_evidence(messages: Sequence[Mapping[str, Any]]) -> tuple[EvidenceRecord, ...]:
+    """Extract explicit user-provided statements as user_input evidence (distinct from external_fact_check)."""
+    records: list[EvidenceRecord] = []
+    idx = 0
+    for msg in messages:
+        if msg.get("role") != "user":
+            continue
+        raw = str(msg.get("content") or "").strip()
+        if not raw:
+            continue
+        for part in _SENTENCE_SPLIT_RE.split(raw):
+            p = part.strip()
+            if len(p) < 6:
+                continue
+            idx += 1
+            records.append(
+                EvidenceRecord(
+                    evidence_id=f"usr-{idx}",
+                    claim_text=p,
+                    verdict="supported",
+                    source="explicit_user_input",
+                    source_type="user_input",
+                )
+            )
+    return tuple(records)
 
 
 def compare_audits(
