@@ -492,7 +492,12 @@ def _provider_label_for_url(base_url: str) -> str:
 
 
 def _provider_id_for_url(base_url: str) -> str:
-    host = (urlparse(base_url or "").hostname or "").lower()
+    parsed = urlparse(base_url or "")
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
     for p in PROVIDER_CATALOG:
         provider_host = (urlparse(p["base_url"]).hostname or "").lower()
         if provider_host and provider_host == host:
@@ -500,7 +505,7 @@ def _provider_id_for_url(base_url: str) -> str:
     if host.endswith("pollinations.ai"):
         return "pollinations"
     if host:
-        return "custom:" + host
+        return "custom:" + host + (f":{port}" if port else "")
     return "unknown"
 
 

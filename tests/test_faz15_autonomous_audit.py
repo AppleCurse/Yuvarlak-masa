@@ -42,6 +42,8 @@ def _mock_transport_handler(request: httpx.Request) -> httpx.Response:
     _MOCK_STATE.calls.append(body)
     idx = min(len(_MOCK_STATE.calls) - 1, len(_MOCK_STATE.responses) - 1)
     spec = _MOCK_STATE.responses[idx]
+    if spec.get("status"):
+        return httpx.Response(int(spec["status"]), text=str(spec.get("body") or "mock upstream error"))
     payload = {
         "id": f"mock-{len(_MOCK_STATE.calls)}",
         "choices": [{"message": {"role": "assistant", "content": spec["content"]}}],
@@ -148,6 +150,8 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(len(audits[0]["revisions"]), 1)
         self.assertEqual(audits[0]["revisions"][0]["total_tokens"], 65)
         self.assertAlmostEqual(audits[0]["revisions"][0]["cost_usd"], 0.0012)
+        self.assertEqual(audits[0]["revisions"][0]["model"], "mock-model-v1")
+        self.assertEqual(audits[0]["revisions"][0]["provider"], "Yerel Model")
 
     def test_2_successful_autonomous_repair_and_telemetry(self) -> None:
         sid = "faz15-repair-ok"
@@ -204,6 +208,10 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         rev0, rev1 = audits[0]["revisions"]
         self.assertFalse(rev0["is_selected"])
         self.assertTrue(rev1["is_selected"])
+        self.assertEqual(rev0["model"], "mock-model-v1")
+        self.assertEqual(rev0["provider"], "Yerel Model")
+        self.assertEqual(rev1["model"], "mock-model-v1")
+        self.assertEqual(rev1["provider"], "Yerel Model")
         self.assertEqual(rev0["prompt_tokens"], 50)
         self.assertIsNone(rev0["cost_usd"])
         self.assertIsNone(rev1["prompt_tokens"])
@@ -239,7 +247,37 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(data["audit"]["status"], "max_attempts_reached")
         self.assertEqual(data["audit"]["versions_count"], 3)
 
-    def test_4_distinguishes_user_input_from_external_fact_check(self) -> None:
+    def test_4_provider_fallback_is_opt_in_and_reported(self) -> None:
+        payload = {
+            "seat": "A",
+            "use_pool": True,
+            "messages": [{"role": "user", "content": "Sadece ilk sağlayıcıyı kullan."}],
+        }
+        backup = ("https://backup.example/v1", "backup-key", "backup-model", "Backup API")
+        with patch.object(self.app_mod, "_resolve_endpoint", return_value=(self.base_url, "primary-key", "primary-model", None)), \
+             patch.object(self.app_mod, "_fallback_candidates", return_value=[backup]):
+            _MOCK_STATE.reset([
+                {"status": 500, "body": "primary failed"},
+                {"content": "backup should not run by default"},
+            ])
+            no_fallback = self.client.post("/api/chat", json=payload)
+            self.assertEqual(no_fallback.status_code, 502)
+            self.assertEqual(len(_MOCK_STATE.calls), 1)
+
+            _MOCK_STATE.reset([
+                {"status": 500, "body": "primary failed"},
+                {"content": "explicit backup response"},
+            ])
+            explicit = self.client.post("/api/chat", json={**payload, "allow_provider_fallback": True})
+            self.assertEqual(explicit.status_code, 200)
+            result = explicit.json()
+            self.assertTrue(result["provider_fallback_used"])
+            self.assertEqual(result["provider_label"], "Backup API")
+            self.assertEqual(result["model"], "backup-model")
+            self.assertEqual(result["provider_id"], "custom:backup.example")
+            self.assertEqual(len(_MOCK_STATE.calls), 2)
+
+    def test_5_distinguishes_user_input_from_external_fact_check(self) -> None:
         user_ev = extract_user_input_evidence([
             {"role": "user", "content": "Aylık gelirim 85000 TL seviyesindedir."}
         ])
@@ -262,7 +300,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(report.claims[1].evidence_source_types, ("external_fact_check",))
         self.assertEqual(report.claims[2].grounding_status, "unverified")
 
-    def test_5_migration_and_old_session_compatibility(self) -> None:
+    def test_6_migration_and_old_session_compatibility(self) -> None:
         # Simulate a legacy DB without sessions.purpose or response_revisions
         legacy_db = Path(self._tmp.name) / "legacy.db"
         with sqlite3.connect(str(legacy_db)) as conn:
@@ -289,7 +327,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         audits = self.engine.get_session_audits("old-sess-1")
         self.assertEqual(len(audits), 1)
 
-    def test_6_non_archived_session_does_not_write_to_db(self) -> None:
+    def test_7_non_archived_session_does_not_write_to_db(self) -> None:
         _MOCK_STATE.reset([
             {"content": "Bu oturum sunucuda arşivlenmediği için veritabanına yazılmamalıdır."}
         ])
