@@ -1,10 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Faz 6/7 e2e: API kâsası (S2) — gerçek uvicorn + mock OpenAI upstream.
-   - POST/GET/DELETE /api/credentials (maskelenme, SSRF kilidi)
-   - /api/chat yalnızca seat ile → anahtar+uç kâsadan çözülür (upstream Bearer'ı görür)
-   - geri uyum: gövdede açık anahtar hâlâ çalışır
-   - sürüm 1.3.0 + dürüst teşhis (ai/auth/simulation_in_backend)
-   Çalıştırma: .venv/bin/python tests/e2e_vault.py  (veya sistemin python'u)"""
+"""E2E: BYOK-only credentials, POST key validation, no silent vault/fallback, TTS proxy.
+   Runs a local FastAPI process against a mock OpenAI-compatible upstream only.
+"""
 import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -21,30 +18,52 @@ PORT_APP = free_port()
 PORT_UP = free_port()
 BASE = f"http://127.0.0.1:{PORT_APP}"
 UPSTREAM_AUTH = {}
+UPSTREAM_TTS = {}
 
 class Up(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+
+    def _json(self, status, obj):
+        out = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            UPSTREAM_AUTH["ping_auth"] = self.headers.get("Authorization", "")
+            self._json(200, {"data": [{"id": "test-model"}]})
+        else:
+            self.send_response(404); self.end_headers()
+
     def do_POST(self):
         ln = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(ln) or b"{}")
-        if self.path.endswith("/chat/completions"):
-            UPSTREAM_AUTH["auth"] = self.headers.get("Authorization", "")
-            UPSTREAM_AUTH["model"] = body.get("model")
-            UPSTREAM_AUTH["messages"] = body.get("messages", [])
+        if self.path.endswith("/audio/speech"):
+            UPSTREAM_TTS.update({"auth": self.headers.get("Authorization", ""), "body": body})
+            payload = b"mock-audio"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path.endswith("/chat/completions"):
+            UPSTREAM_AUTH.update({
+                "auth": self.headers.get("Authorization", ""),
+                "model": body.get("model"),
+                "messages": body.get("messages", []),
+            })
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                chunk = {"choices": [{"delta": {"content": "KASA-DENEME"}}]}
-                self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
-                self.wfile.write(b'data: [DONE]\n\n')
+                chunk = {"choices": [{"delta": {"content": "BYOK-DENEME"}}]}
+                self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
             else:
-                out = json.dumps({"choices": [{"message": {"content": "KASA-DENEME"}}]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(out)))
-                self.end_headers()
-                self.wfile.write(out)
+                self._json(200, {"choices": [{"message": {"content": "BYOK-DENEME"}}]})
         else:
             self.send_response(404); self.end_headers()
 
@@ -54,7 +73,7 @@ def req(method, path, payload=None, raw=False):
     r = urllib.request.Request(url, data=data, method=method,
                                headers={"Content-Type": "application/json"} if data else {})
     try:
-        with urllib.request.urlopen(r, timeout=20) as resp:
+        with urllib.request.urlopen(r, timeout=25) as resp:
             b = resp.read()
             if raw: return resp.status, b.decode(errors="replace")
             try: return resp.status, json.loads(b)
@@ -70,15 +89,17 @@ def main():
     threading.Thread(target=up.serve_forever, daemon=True).start()
 
     os.chdir(REPO)
-    # venv kullan: repo içinde .venv varsa onu, yoksa yürüyen yorumlayıcıyı
     venv = os.path.join(REPO, ".venv", "bin", "python")
     PY = venv if os.path.exists(venv) else sys.executable
-    # İzole DB: KONSUL_DB_PATH deploy özelliğini de test eder;
-    #   çalışan başka bir sunucunun DB'sine KESİNLİKLE dokunma (WAL çakışması).
     tmpdir = tempfile.mkdtemp(prefix="konsul_e2e_")
     env = dict(os.environ)
     env["KONSUL_DB_PATH"] = os.path.join(tmpdir, "konsul_e2e.db")
     env["KONSUL_LOCAL_PORTS"] = "1234,11434,20128," + str(PORT_UP)
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "DEEPSEEK_API_KEY", "MISTRAL_API_KEY", "ARENA_API_KEY"):
+        env.pop(key, None)
+    env["KONSUL_TTS_BASE_URL"] = f"http://127.0.0.1:{PORT_UP}/v1"
+    env["KONSUL_TTS_API_KEY"] = "tts-test-only"
+    env["KONSUL_TTS_RATE_LIMIT_PER_MIN"] = "1"
     p = subprocess.Popen([PY, "-c",
         "import uvicorn, app; uvicorn.run(app.app, host='127.0.0.1', port=%d, log_level='warning')" % PORT_APP],
         cwd=REPO, env=env)
@@ -89,7 +110,7 @@ def main():
         except Exception:
             time.sleep(0.5)
     else:
-        p.terminate(); print("SERVER BAŞLAMIYORDU"); sys.exit(1)
+        p.terminate(); print("SERVER BAŞLAMIYORDI"); sys.exit(1)
 
     results = []
     def check(label, cond, extra=""):
@@ -97,61 +118,55 @@ def main():
         print(("  ✅ " if cond else "  ❌ ") + label + ((" — " + str(extra)) if extra and not cond else ""))
 
     s, j = req("GET", "/api/health")
-    check("sürüm 1.3.0", j.get("version") == "1.3.0", j)
-    # v1.3: dürüst teşhis alanları — sahte teşhis gerilemesini yakalar
-    check("teşhis ai=upstream", j.get("ai") == "upstream", j)
-    check("teşhis simulation_in_backend=false", j.get("simulation_in_backend") is False, j)
-    check("teşhis auth + key_storage dürüst", j.get("auth") == "none" and j.get("key_storage") == "plaintext-sqlite", j)
+    check("public chat auth durumu dürüst", j.get("auth") == "none", j)
+    check("eski sunucu anahtarı kasası kapalı", j.get("credential_vault") == "disabled", j)
+    check("BYOK aktarım ve eski DB uyarısı health'te", "request-transit" in j.get("key_storage", "") and "legacy-sqlite-table-inert" in j.get("key_storage", ""), j)
+    check("TTS yapılandırması anahtarı sızdırmadan raporlanıyor", j.get("tts_api") == "configured", j)
 
-    s, j = req("POST", "/api/credentials",
-               {"seat": "A", "base_url": f"http://127.0.0.1:{PORT_UP}/v1",
-                "api_key": "sekret-kasa-123", "model": "testm"})
-    check("kasa yazımı ok", s == 200 and j.get("ok"), f"{s} {j}")
-    check("kasa key_hint maskeli", j.get("key_hint") == "…-123", j)
-    check("kasa yanıtta ham anahtar YOK", "sekret-kasa-123" not in json.dumps(j))
-
-    s, j = req("POST", "/api/credentials",
-               {"seat": "B", "base_url": "http://169.254.169.254/latest", "api_key": "x", "model": "y"})
-    check("kasa: metadata IP reddedildi", s == 400, f"{s} {j}")
-
-    s, j = req("POST", "/api/credentials", {"seat": "Z", "api_key": "x"})
-    check("kasa: geçersiz koltuk 400", s == 400, f"{s} {j}")
-
+    s, j = req("POST", "/api/credentials", {"seat": "A", "api_key": "must-not-store"})
+    check("eski kasa yazımı 410 ile kapalı", s == 410 and j.get("error_code") == "credential_vault_disabled", f"{s} {j}")
     s, j = req("GET", "/api/credentials")
-    body = json.dumps(j, ensure_ascii=False)
-    check("kasa listesi ok", s == 200 and j.get("ok") and "A" in j.get("credentials", {}), body[:120])
-    credA = j.get("credentials", {}).get("A", {})
-    check("kasa listesi: has_key + key_hint", credA.get("has_key") and credA.get("key_hint") == "…-123", credA)
-    check("kasa listesi: ham anahtar YOK", "sekret-kasa-123" not in body and "api_key" not in json.dumps(credA))
+    check("eski kasa listesi 410 ile kapalı", s == 410, f"{s} {j}")
+    s, j = req("DELETE", "/api/credentials/A")
+    check("eski kasa silme ucu kapalı", s == 410, f"{s} {j}")
 
-    s, j = req("POST", "/api/chat",
-               {"seat": "A", "messages": [{"role": "user", "content": "merhaba"}]})
-    check("chat(seat): kâsadan çözüldü, içerik döndü", s == 200 and j.get("ok") and j.get("content") == "KASA-DENEME", f"{s} {j}")
-    check("upstream: Bearer kasa anahtarı GÖRDÜ", UPSTREAM_AUTH.get("auth") == "Bearer sekret-kasa-123", UPSTREAM_AUTH.get("auth"))
-    check("upstream: model kâsadan", UPSTREAM_AUTH.get("model") == "testm", UPSTREAM_AUTH.get("model"))
+    s, j = req("POST", "/api/ping", {"url": f"http://127.0.0.1:{PORT_UP}/v1", "key": "ping-secret"})
+    check("POST ping anahtarla başarılı", s == 200 and j.get("ok") and j.get("models") == ["test-model"], f"{s} {j}")
+    check("ping anahtarı sağlayıcıya Bearer olarak gider", UPSTREAM_AUTH.get("ping_auth") == "Bearer ping-secret", UPSTREAM_AUTH.get("ping_auth"))
+    s, j = req("GET", f"/api/ping?url=http%3A%2F%2F127.0.0.1%3A{PORT_UP}%2Fv1&key=secret-in-url")
+    check("GET ping URL içindeki anahtarı reddeder", s == 400 and "POST" in j.get("error", ""), f"{s} {j}")
+    s, j = req("POST", "/api/ping", {"url": "http://169.254.169.254/latest", "key": "x"})
+    check("ping SSRF metadata hedefini reddeder", s == 200 and j.get("ok") is False, f"{s} {j}")
 
-    s, b = req("POST", "/api/chat/stream",
-               {"seat": "A", "cognitive_character_id": "character:test", "cognitive_session_id": "test-session", "messages": [{"role": "user", "content": "merhaba"}]}, raw=True)
-    check("chat/stream(seat): SSE akışı", s == 200 and "KASA-DENEME" in b, b[:120])
-    check("chat/stream: bilişsel direktif upstream içinde", "İNSANİ BİLİŞSEL DURUM" in json.dumps(UPSTREAM_AUTH.get("messages", []), ensure_ascii=False))
+    s, j = req("GET", "/api/providers")
+    statuses = j.get("seat_status", {})
+    check("havuzun tek sağlayıcı olduğu doğru bildirilir", statuses.get("A", {}).get("provider_id") == "pollinations" and statuses.get("K", {}).get("provider_id") == "pollinations", statuses)
+
+    s, j = req("POST", "/api/chat", {"seat": "A", "messages": [{"role": "user", "content": "merhaba"}]})
+    check("kasa devre dışıyken anahtarsız özel chat reddedilir", s == 400, f"{s} {j}")
+    direct = {"base_url": f"http://127.0.0.1:{PORT_UP}/v1", "api_key": "direct-secret", "model": "test-model", "seat": "A", "messages": [{"role": "user", "content": "merhaba"}]}
+    s, j = req("POST", "/api/chat", direct)
+    check("BYOK anahtarı POST gövdesinden çalışır", s == 200 and j.get("ok") and j.get("content") == "BYOK-DENEME", f"{s} {j}")
+    check("chat anahtarı upstream'e gönderilir", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
+    check("gerçek sağlayıcı/model kimliği yanıtta görünür", j.get("provider_id", "").startswith("custom:") and j.get("model") == "test-model", j)
 
     UPSTREAM_AUTH.clear()
-    s, j = req("POST", "/api/chat",
-               {"base_url": f"http://127.0.0.1:{PORT_UP}/v1", "api_key": "dogrudan-999",
-                "model": "dmodel", "messages": [{"role": "user", "content": "x"}]})
-    check("chat(gövde anahtarı): geri uyum çalışır", s == 200 and j.get("ok"), f"{s} {j}")
-    check("upstream: doğrudan anahtar GÖRDÜ", UPSTREAM_AUTH.get("auth") == "Bearer dogrudan-999", UPSTREAM_AUTH.get("auth"))
+    direct_stream = dict(direct)
+    direct_stream["allow_provider_fallback"] = False
+    s, b = req("POST", "/api/chat/stream", direct_stream, raw=True)
+    check("BYOK stream çalışır ve model kimliğini bildirir", s == 200 and "BYOK-DENEME" in b and '"model": "test-model"' in b and '"provider_id"' in b, b[:300])
+    check("stream anahtarı upstream'e gider", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
 
-    s, j = req("DELETE", "/api/credentials/A")
-    check("kasa silme ok", s == 200 and j.get("deleted"), f"{s} {j}")
-    s, j = req("POST", "/api/chat", {"seat": "A", "messages": [{"role": "user", "content": "x"}]})
-    check("chat(seat): silinen koltuk 400", s == 400, f"{s} {j}")
+    s, b = req("POST", "/api/tts", {"seat": "C", "text": "Türkçe ses testi."}, raw=True)
+    check("TTS proxy mock ses döndürür", s == 200 and b == "mock-audio", f"{s} {b}")
+    check("TTS anahtarı URL yerine upstream başlığına gider", UPSTREAM_TTS.get("auth") == "Bearer tts-test-only", UPSTREAM_TTS.get("auth"))
+    check("TTS koltuk sesi ve model ile çağrılır", UPSTREAM_TTS.get("body", {}).get("voice") == "fable" and UPSTREAM_TTS.get("body", {}).get("model"), UPSTREAM_TTS)
+    s, j = req("POST", "/api/tts", {"seat": "C", "text": "ikinci istek"})
+    check("TTS ayrı IP hız sınırını uygular", s == 429 and j.get("error_code") == "tts_rate_limit", f"{s} {j}")
 
     p.terminate()
-    try:
-        p.wait(timeout=6)
-    except Exception:
-        p.kill(); p.wait(timeout=6)
+    try: p.wait(timeout=6)
+    except Exception: p.kill(); p.wait(timeout=6)
     up.shutdown()
     shutil.rmtree(tmpdir, ignore_errors=True)
 

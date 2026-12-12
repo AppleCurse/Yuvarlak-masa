@@ -18,10 +18,10 @@
         iç servisleri ya da bulut metadata uçlarını hedefleyemez (SSRF kilidi).
       • Genişletme:  KONSUL_LOCAL_PORTS="11434,1234,20128,8080"
       • Acil durum:  KONSUL_ALLOW_ALL_LOCAL=1  (yalnızca tam güvenilir ağlar)
-      • S2 (Faz 6): API anahtarları tarayıcıda localStorage'da KALMAZ —
-        koltuk anahtarları sunucu tarafı kâsada (api_credentials tablosu);
-        istekler koltuk anahtarıyla (seat) çözülür. GET /api/credentials
-        yalnızca maskelenmiş ipucu (…son4) döndürür.
+      • BYOK anahtarları tarayıcıda tutulur ve istek gövdesinde proxy'ye iletilir;
+        eski sunucu-kasa API'si devre dışıdır. Eski SQLite satırları kendiliğinden silinmez.
+      • Sağlayıcı testi POST gövdesi kullanır; anahtarlar URL parametresine konmaz.
+      • TTS isteğe bağlıdır; KONSUL_TTS_API_KEY tanımlı değilse istemci tarayıcı sesine döner.
 
   Uyumlu uçlar (Evrensel OpenAI standardı):
       • 9Router   → http://127.0.0.1:20128/v1
@@ -83,6 +83,20 @@ except ValueError:
     _RATE_LIMIT_PER_MIN = 60
 _RATE_WINDOW_S = 60.0
 _rate_hits: dict[str, list[float]] = {}
+try:
+    _TTS_RATE_LIMIT_PER_MIN = max(1, int(os.environ.get("KONSUL_TTS_RATE_LIMIT_PER_MIN", "8")))
+except ValueError:
+    _TTS_RATE_LIMIT_PER_MIN = 8
+try:
+    _TTS_MAX_CHARS_PER_MIN = max(600, int(os.environ.get("KONSUL_TTS_MAX_CHARS_PER_MIN", "5000")))
+except ValueError:
+    _TTS_MAX_CHARS_PER_MIN = 5000
+_tts_rate_hits: dict[str, list[tuple[float, int]]] = {}
+try:
+    _TTS_GLOBAL_MAX_CHARS_PER_MIN = max(1000, int(os.environ.get("KONSUL_TTS_GLOBAL_MAX_CHARS_PER_MIN", "20000")))
+except ValueError:
+    _TTS_GLOBAL_MAX_CHARS_PER_MIN = 20000
+_tts_global_hits: list[tuple[float, int]] = []
 
 try:
     FREE_TRIAL_DAILY_SESSIONS = max(1, int(os.environ.get("FREE_TRIAL_DAILY_SESSIONS", "2")))
@@ -133,6 +147,32 @@ def _check_rate_limit(request: Request):
             headers={"Retry-After": str(retry_after)},
         )
     hits.append(now)
+    return None
+
+
+def _check_tts_rate_limit(request: Request, text: str):
+    """Bound TTS request count and characters per IP in a rolling minute."""
+    ip = _client_ip(request)
+    now = time.monotonic()
+    hits = _tts_rate_hits.setdefault(ip, [])
+    cutoff = now - _RATE_WINDOW_S
+    while hits and hits[0][0] <= cutoff:
+        hits.pop(0)
+    while _tts_global_hits and _tts_global_hits[0][0] <= cutoff:
+        _tts_global_hits.pop(0)
+    chars = sum(item[1] for item in hits)
+    global_chars = sum(item[1] for item in _tts_global_hits)
+    if (len(hits) >= _TTS_RATE_LIMIT_PER_MIN
+            or chars + len(text) > _TTS_MAX_CHARS_PER_MIN
+            or global_chars + len(text) > _TTS_GLOBAL_MAX_CHARS_PER_MIN):
+        retry_after = max(1, int(hits[0][0] + _RATE_WINDOW_S - now) + 1) if hits else 60
+        return JSONResponse(
+            {"ok": False, "error": "Ses üretim kotası doldu; biraz bekleyip tekrar deneyin.", "error_code": "tts_rate_limit"},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    hits.append((now, len(text)))
+    _tts_global_hits.append((now, len(text)))
     return None
 
 
@@ -191,14 +231,14 @@ def _auth_headers(api_key: str) -> dict:
 def _friendly_error(exc: Exception, is_pool: bool = False) -> str:
     if isinstance(exc, httpx.ConnectError):
         if is_pool:
-            return "Ücretsiz deneme havuzuna şu an bağlanılamadı. Tekrar deneyebilir veya kendi ücretsiz API anahtarını bağlayabilirsin."
+            return "Paylaşımlı deneme havuzuna şu an bağlanılamadı. Tekrar dene veya her koltuğa ayrı sağlayıcı/model anahtarı bağla."
         return "Yapay zeka sunucusuna bağlanılamadı. Bağlantını veya seçili sağlayıcıyı kontrol et."
     if isinstance(exc, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.TimeoutException, asyncio.TimeoutError)):
         if is_pool:
-            return "Ücretsiz deneme havuzu yanıt süresini aştı. Birkaç saniye sonra tekrar dene ya da sağ üstten 10 saniyede kendi ücretsiz API anahtarını (Groq / Gemini / OpenRouter) bağla."
+            return "Paylaşımlı deneme havuzu zaman aşımına uğradı. Tekrar dene veya her koltuğa ayrı sağlayıcı/model bağla; ücretsiz erişim koşulları sağlayıcıya bağlıdır."
         return "Model yanıtı zaman aşımına uğradı (25 sn). Lütfen tekrar dene."
     if is_pool:
-        return "Ücretsiz deneme havuzunda geçici bir bağlantı sorunu oluştu. Tekrar deneyebilir veya kendi ücretsiz API anahtarını bağlayabilirsin."
+        return "Paylaşımlı deneme havuzunda geçici bir bağlantı sorunu oluştu. Tekrar dene veya sağlayıcı bağlantılarını kontrol et."
     return "Yapay zeka sunucusuyla geçici bir bağlantı sorunu oluştu. Lütfen tekrar dene."
 
 
@@ -213,13 +253,12 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
     if status_code in (429, 402) or "rate_limited" in low or "free_limit" in low or "still running" in low:
         if is_pool:
             return (
-                "Ücretsiz deneme havuzu şu an bekleme/yoğunluk sınırında (ortak havuz arka arkaya hızlı istekleri kısıtlıyor). "
-                "Sağ üstteki 'Ücretsiz API Bağla' düğmesinden 10 saniyede kendi ücretsiz Groq, Google Gemini veya OpenRouter anahtarını bağlayarak 4 uzmanı kesintisiz konuşturabilirsin.",
+                "Paylaşımlı deneme havuzu şu an yoğun. Tekrar deneyebilir veya her tartışmacı koltuğunu ayrı sağlayıcı/model ile yapılandırabilirsin; ücretsiz erişim koşulları sağlayıcıya göre değişir.",
                 "pool_rate_limit",
             )
         if status_code == 402:
             return (
-                "Bağlı API hesabının ücretsiz kullanım kotası dolmuş görünüyor. Sağlayıcı ayarlarından başka bir ücretsiz servis seçebilirsin.",
+                "Bağlı API hesabının kotası dolmuş görünüyor. Sağlayıcı panelindeki kotayı kontrol et veya başka bir sağlayıcı/model bağla.",
                 "quota_exceeded",
             )
         return (
@@ -228,7 +267,7 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
         )
     if status_code in (401, 403):
         return (
-            "API anahtarı geçersiz veya yetkisiz görünüyor. Sağ üstteki 'Ücretsiz API Bağla' ekranından anahtarını kontrol et.",
+            "API anahtarı geçersiz veya yetkisiz görünüyor. Sağlayıcı ayarlarından anahtarı kontrol et.",
             "auth_error",
         )
     if status_code == 404:
@@ -238,7 +277,7 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
         )
     if is_pool:
         return (
-            "Ücretsiz deneme havuzu şu an geçici olarak yanıt veremedi. Tekrar deneyebilir ya da kendi ücretsiz API anahtarını bağlayabilirsin.",
+            "Paylaşımlı deneme havuzu şu an yanıt vermedi. Tekrar deneyebilir veya her koltuğa ayrı sağlayıcı/model bağlayabilirsin.",
             "pool_unavailable",
         )
     return (
@@ -290,22 +329,21 @@ def _validate_base_url(url: str) -> str | None:
     return None
 
 
-# ── v2.0: 5 Ücretsiz Sağlayıcı Havuzu + Çoklu Sağlayıcı Kataloğu ────────
-# Ziyaretçiye geliştirici detayı göstermeden her koltuğa farklı bir yapay zeka
-# sağlayıcısı atar. Railway ortam değişkenleri (GROQ_API_KEY, GEMINI_API_KEY,
-# OPENROUTER_API_KEY, NVIDIA_API_KEY, MISTRAL_API_KEY, ARENA_API_KEY) tanımlıysa
-# sunucu tarafında güvenle kullanılır (tarayıcıya ASLA sızmaz).
+# ── OpenAI-compatible sağlayıcı kataloğu ve koltuk tercihleri ────────────
+# Ortam anahtarı tanımlı sağlayıcıları koltuk tercihlerine göre eşler. Eksik
+# anahtarlar farklı koltuklarda aynı hazır havuza düşebilir; arayüz oturumdan
+# önce gerçek provider/model kimliklerini doğrular. Ortam anahtarları tarayıcıya dönmez.
 PROVIDER_CATALOG = [
     {
         "id": "groq",
         "name": "Groq",
-        "badge": "Ücretsiz · Çok Hızlı",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://api.groq.com/openai/v1",
         "env_key": "GROQ_API_KEY",
         "key_url": "https://console.groq.com/keys",
-        "note": "Kredi kartı istemez. Çok hızlı Qwen ve GPT-OSS modelleri sunar.",
+        "note": "Sağlayıcıdaki kullanılabilir modeller, kota ve kayıt koşulları değişebilir.",
         "default_model": "qwen/qwen3.8-27b",
         "models": [
             "qwen/qwen3.8-27b",
@@ -316,13 +354,13 @@ PROVIDER_CATALOG = [
     {
         "id": "gemini",
         "name": "Google Gemini",
-        "badge": "Ücretsiz · Güçlü Türkçe",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "env_key": "GEMINI_API_KEY",
         "key_url": "https://aistudio.google.com/apikey",
-        "note": "Google hesabıyla 10 saniyede ücretsiz anahtar alınır. Türkçesi çok güçlüdür.",
+        "note": "Anahtar ve ücretsiz kota koşulları sağlayıcı hesabına göre değişebilir.",
         "default_model": "gemini-2.5-flash",
         "models": [
             "gemini-2.5-flash",
@@ -333,13 +371,13 @@ PROVIDER_CATALOG = [
     {
         "id": "openrouter",
         "name": "OpenRouter",
-        "badge": "Ücretsiz + Çoklu Model",
-        "free": True,
+        "badge": "Model erişimi değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": True,
         "base_url": "https://openrouter.ai/api/v1",
         "env_key": "OPENROUTER_API_KEY",
         "key_url": "https://openrouter.ai/keys",
-        "note": "Tek anahtarla onlarca ücretsiz (:free) ve farklı marka modele erişim.",
+        "note": "Model yönlendiricisi; erişim ve ücretsiz model koşulları zamanla değişir. Model üreticisi olarak ayrıca gösterilir.",
         "default_model": "meta-llama/llama-3.3-70b-instruct:free",
         "models": [
             "meta-llama/llama-3.3-70b-instruct:free",
@@ -352,13 +390,13 @@ PROVIDER_CATALOG = [
     {
         "id": "nvidia",
         "name": "NVIDIA NIM",
-        "badge": "Ücretsiz · Açık Modeller",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": True,
         "base_url": "https://integrate.api.nvidia.com/v1",
         "env_key": "NVIDIA_API_KEY",
         "key_url": "https://build.nvidia.com/explore/discover",
-        "note": "NVIDIA geliştirici hesabıyla ücretsiz. Nemotron, DeepSeek, Qwen ve Llama sunar.",
+        "note": "Model listesi ve kota koşulları sağlayıcı hesabına göre değişebilir.",
         "default_model": "meta/llama-3.3-70b-instruct",
         "models": [
             "meta/llama-3.3-70b-instruct",
@@ -368,15 +406,28 @@ PROVIDER_CATALOG = [
         ],
     },
     {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": False,
+        "multi_model": False,
+        "base_url": "https://api.deepseek.com/v1",
+        "env_key": "DEEPSEEK_API_KEY",
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "note": "Model, erişim ve kota koşullarını sağlayıcı panelinden doğrula.",
+        "default_model": "deepseek-chat",
+        "models": ["deepseek-chat"],
+    },
+    {
         "id": "mistral",
         "name": "Mistral AI",
-        "badge": "Ücretsiz · Avrupa Ekolü",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://api.mistral.ai/v1",
         "env_key": "MISTRAL_API_KEY",
         "key_url": "https://console.mistral.ai/api-keys",
-        "note": "Ücretsiz deneme katmanı. Farklı üslubuyla masaya denge katar.",
+        "note": "Model listesi, deneme erişimi ve kota koşulları sağlayıcıda değişebilir.",
         "default_model": "mistral-small-latest",
         "models": [
             "mistral-small-latest",
@@ -388,12 +439,12 @@ PROVIDER_CATALOG = [
         "id": "arena",
         "name": "Arena API",
         "badge": "Çoklu Model · 20 Model",
-        "free": False,
+        "free_tier_may_be_available": False,
         "multi_model": True,
         "base_url": "https://api.arena.ai/v1",
         "env_key": "ARENA_API_KEY",
         "key_url": "https://platform.arena.ai/dashboard/keys",
-        "note": "Tek anahtarla Claude, GPT, Gemini, Grok, Qwen ve MiniMax modellerine erişim.",
+        "note": "Model yönlendiricisi; API sağlayıcısı ile model üreticisini ayrı değerlendir ve gerçek model kimliğini doğrula.",
         "default_model": "claude-haiku-5-5",
         "models": [
             "claude-haiku-5-5",
@@ -414,8 +465,8 @@ _SEAT_DEFAULT_PROVIDER = {
     "C": "openrouter",
     "D": "nvidia",
     "K": "mistral",
-    "E": "arena",
-    "F": "groq",
+    "E": "deepseek",
+    "F": "arena",
     "G": "gemini",
     "H": "openrouter",
 }
@@ -428,14 +479,29 @@ def _strip_think_tags(text: str) -> str:
 
 def _provider_label_for_url(base_url: str) -> str:
     low = (base_url or "").lower()
+    host = (urlparse(base_url).hostname or "").lower()
     for p in PROVIDER_CATALOG:
-        if p["id"] in low or urlparse(p["base_url"]).hostname in low:
+        provider_host = (urlparse(p["base_url"]).hostname or "").lower()
+        if p["id"] in low or (provider_host and provider_host == host):
             return p["name"]
     if "pollinations.ai" in low:
-        return "Hazır Ücretsiz Havuz"
-    if "127.0.0.1" in low or "localhost" in low:
+        return "Pollinations (tek sağlayıcı havuzu)"
+    if host in ("127.0.0.1", "localhost", "::1"):
         return "Yerel Model"
     return "Özel Sağlayıcı"
+
+
+def _provider_id_for_url(base_url: str) -> str:
+    host = (urlparse(base_url or "").hostname or "").lower()
+    for p in PROVIDER_CATALOG:
+        provider_host = (urlparse(p["base_url"]).hostname or "").lower()
+        if provider_host and provider_host == host:
+            return p["id"]
+    if host.endswith("pollinations.ai"):
+        return "pollinations"
+    if host:
+        return "custom:" + host
+    return "unknown"
 
 
 def _configured_server_providers() -> list[dict]:
@@ -482,25 +548,16 @@ def _fallback_candidates(seat: str, primary_base: str) -> list[tuple[str, str, s
     return cands
 
 
-# ── Faz 6 (S2): koltuk bazlı kimlik çözümleme ──────────────────────────
-# Tarayıcı anahtarı localStorage'da tutmaz; çağrı yalnızca koltuk anahtarını
-# (seat) gönderir, anahtar + base_url sunucu tarafı kâsadan (api_credentials)
-# veya sunucu ortam havuzundan çözülür.
+# ── Koltuk bazlı kimlik çözümleme ───────────────────────────────────────
+# BYOK anahtarı istek gövdesinden yalnızca o çağrıda alınır; sunucu kasasına yazılmaz.
 def _resolve_endpoint(base_url: str, api_key: str, model: str, seat: str, use_pool: bool = False):
     """(base_url, api_key, model, error) döndürür.
-    use_pool=True (halka açık v2 arayüz): her ziyaretçi kendi anahtarını gövdede gönderir;
-    ortak sunucu kasası (api_credentials) paylaşılmaz. Anahtar gönderilmemişse yalnız
-    anahtarsız ücretsiz havuz (Pollinations) veya isteğe bağlı ortam havuzu kullanılır."""
+    Anahtarsız isteklerde sunucu ortam havuzu veya açıkça etiketlenmiş Pollinations
+    yedeği kullanılır. Eski SQLite kasası kasıtlı olarak okunmaz."""
     b = (base_url or "").strip()
     k = (api_key or "").strip()
     m = (model or "").strip()
     s = (seat or "").strip().upper()
-    if not use_pool and s in engine.VALID_CRED_SEATS:
-        cred = engine.get_api_credential(s)
-        if cred:
-            b = b or (cred.get("base_url") or "")
-            k = k or (cred.get("api_key") or "")
-            m = m or (cred.get("model") or "")
     if not b and use_pool and s in engine.VALID_CRED_SEATS:
         pool_pick = _server_pool_for_seat(s)
         if pool_pick:
@@ -628,13 +685,12 @@ def _check_free_trial_quota(payload: "ChatPayload", request: Request) -> tuple[s
         return None, None
     if info.get("reason") == "session_call_limit":
         return (
-            "Bu ücretsiz deneme oturumunda maksimum mesaj sınırına ulaşıldı. "
-            "Kendi ücretsiz Groq veya Google Gemini anahtarını bağlayarak kesintisiz ve sınırsız devam edebilirsin.",
+            "Bu paylaşımlı deneme oturumunun mesaj sınırına ulaşıldı. Her koltuğu ayrı sağlayıcı/model anahtarıyla yapılandır; kota ve ücret koşullarını sağlayıcıdan doğrula.",
             "daily_trial_limit",
         )
     return (
-        f"Bugünkü {FREE_TRIAL_DAILY_SESSIONS} ücretsiz tam oturum hakkını kullandın. Yarın hakkın yenilenir; "
-        "hemen devam etmek için sağ üstteki 'Ücretsiz API Bağla' düğmesinden 10 saniyede kendi ücretsiz Groq veya Google Gemini anahtarını bağlayabilirsin.",
+        f"Bugünkü {FREE_TRIAL_DAILY_SESSIONS} paylaşımlı deneme oturum hakkını kullandın. Yarın hak yenilenir; "
+        "hemen devam etmek için tartışmacı, nörodinamik ve hakem koltuklarını farklı sağlayıcı/model anahtarlarıyla yapılandır.",
         "daily_trial_limit",
     )
 
@@ -646,6 +702,7 @@ class ChatPayload(BaseModel):
     model: str = ""
     seat: str = ""
     use_pool: bool = False
+    allow_provider_fallback: bool = False
     messages: list[dict] = Field(default_factory=list)
     cognitive_character_id: str = Field(default="", max_length=200)
     cognitive_session_id: str = Field(default="", max_length=200)
@@ -658,14 +715,13 @@ class ChatPayload(BaseModel):
 async def providers_info(request: Request):
     """Sağlayıcı kataloğu (anahtar linkleri + sunucu hazır durumu + deneme kotası; ham anahtar ASLA dönmez)."""
     ready_ids = {p["id"] for p in _configured_server_providers()}
-    vault = engine.list_api_credentials()
     catalog = []
     for p in PROVIDER_CATALOG:
         catalog.append({
             "id": p["id"],
             "name": p["name"],
             "badge": p["badge"],
-            "free": p["free"],
+            "free_tier_may_be_available": p["free_tier_may_be_available"],
             "multi_model": p["multi_model"],
             "base_url": p["base_url"],
             "key_url": p["key_url"],
@@ -676,34 +732,26 @@ async def providers_info(request: Request):
         })
     seat_status = {}
     for seat in ("A", "B", "C", "D", "E", "F", "G", "H", "K"):
-        vc = vault.get(seat)
-        if vc and vc.get("base_url"):
+        pool_pick = _server_pool_for_seat(seat)
+        if pool_pick:
+            p_base, _, p_model, p_label = pool_pick
             seat_status[seat] = {
-                "source": "user_vault",
-                "provider_label": _provider_label_for_url(vc.get("base_url", "")),
-                "model": vc.get("model") or "otomatik",
-                "has_key": bool(vc.get("has_key")),
-                "key_hint": vc.get("key_hint") or "",
+                "source": "server_pool",
+                "provider_id": _provider_id_for_url(p_base),
+                "provider_label": p_label,
+                "model": p_model,
+                "has_key": True,
+                "key_hint": "sunucu",
             }
         else:
-            pool_pick = _server_pool_for_seat(seat)
-            if pool_pick:
-                _, _, p_model, p_label = pool_pick
-                seat_status[seat] = {
-                    "source": "server_pool",
-                    "provider_label": p_label,
-                    "model": p_model,
-                    "has_key": True,
-                    "key_hint": "sunucu",
-                }
-            else:
-                seat_status[seat] = {
-                    "source": "free_fallback",
-                    "provider_label": "Hazır Ücretsiz Havuz",
-                    "model": "otomatik",
-                    "has_key": False,
-                    "key_hint": "",
-                }
+            seat_status[seat] = {
+                "source": "free_fallback",
+                "provider_id": _provider_id_for_url(_POLLINATIONS_FALLBACK[0]),
+                "provider_label": "Pollinations (tek sağlayıcı havuzu)",
+                "model": _POLLINATIONS_FALLBACK[2],
+                "has_key": False,
+                "key_hint": "",
+            }
     trial = engine.get_free_trial_status(_client_ip(request), daily_sessions=FREE_TRIAL_DAILY_SESSIONS)
     return {
         "ok": True,
@@ -759,21 +807,24 @@ async def health():
         "ai": "upstream",
         "simulation_in_backend": False,
         "auth": "none",
-        "key_storage": "plaintext-sqlite",
+        "credential_vault": "disabled",
+        "key_storage": "browser-local; request-transit; legacy-sqlite-table-inert",
+        "legacy_plaintext_rows_may_remain": True,
+        "tts_api": "configured" if _TTS_API_KEY else "unconfigured",
         "exposed": not loopback,
         "rate_limit_per_min": _RATE_LIMIT_PER_MIN,
     }
 
 
-@app.get("/api/ping")
-async def ping(url: str, key: str = "", request: Request = None):
-    """Verilen OpenAI-uyumlu Base URL'yi test eder, model listesini döndürür.
-    v1.4: BYOK akışında anahtarla test için isteğe bağlı `key` (yalnızca test
-    isteğinde taşınır, saklanmaz)."""
-    if request is not None:
-        limited = _check_rate_limit(request)
-        if limited is not None:
-            return limited
+class ProviderPingPayload(BaseModel):
+    url: str = Field(default="", max_length=2048)
+    key: str = Field(default="", max_length=4096)
+
+
+async def _ping_provider(url: str, key: str, request: Request):
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
     err = _validate_base_url(url)
     if err:
         return {"ok": False, "error": err}
@@ -792,48 +843,109 @@ async def ping(url: str, key: str = "", request: Request = None):
         return {"ok": False, "error": _friendly_error(exc)}
 
 
+@app.post("/api/ping")
+async def ping_post(payload: ProviderPingPayload, request: Request):
+    """Test kimlik bilgisini URL yerine istek gövdesinde alır."""
+    return await _ping_provider(payload.url, payload.key, request)
+
+
+@app.get("/api/ping")
+async def ping_get(url: str, request: Request, key: str = ""):
+    """Anahtarsız eski kontrolleri koru; URL içindeki anahtarları reddet."""
+    if key:
+        return JSONResponse(
+            {"ok": False, "error": "API anahtarını URL parametresinde göndermeyin; POST gövdesi kullanın."},
+            status_code=400,
+        )
+    return await _ping_provider(url, "", request)
+
+
+class TTSPayload(BaseModel):
+    text: str = Field(min_length=1, max_length=1800)
+    seat: str = Field(default="A", max_length=4)
+
+
+_TTS_BASE_URL = os.environ.get("KONSUL_TTS_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+_TTS_API_KEY = os.environ.get("KONSUL_TTS_API_KEY", "").strip()
+_TTS_MODEL = os.environ.get("KONSUL_TTS_MODEL", "gpt-4o-mini-tts").strip()
+_TTS_VOICES = {
+    "A": "alloy", "B": "echo", "C": "fable", "D": "onyx", "E": "nova",
+    "F": "shimmer", "G": "ash", "H": "sage", "K": "coral",
+}
+try:
+    _voice_overrides = json.loads(os.environ.get("KONSUL_TTS_VOICE_MAP", "{}"))
+    if isinstance(_voice_overrides, dict):
+        for _seat, _voice in _voice_overrides.items():
+            _seat = str(_seat).strip().upper()
+            if _seat in _TTS_VOICES and isinstance(_voice, str) and _voice.strip():
+                _TTS_VOICES[_seat] = _voice.strip()[:120]
+except (TypeError, ValueError):
+    pass
+
+
+@app.post("/api/tts")
+async def synthesize_speech(payload: TTSPayload, request: Request):
+    """Optional OpenAI-compatible TTS proxy. Keys stay in server environment."""
+    if not _TTS_API_KEY:
+        return JSONResponse(
+            {"ok": False, "error": "TTS API yapılandırılmamış; tarayıcı sesi kullanılabilir.", "error_code": "tts_not_configured"},
+            status_code=503,
+        )
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
+    if not payload.text.strip():
+        return JSONResponse({"ok": False, "error": "Seslendirilecek metin boş."}, status_code=400)
+    tts_limited = _check_tts_rate_limit(request, payload.text.strip())
+    if tts_limited is not None:
+        return tts_limited
+    url_error = _validate_base_url(_TTS_BASE_URL)
+    if url_error:
+        return JSONResponse({"ok": False, "error": "TTS API adresi geçersiz."}, status_code=503)
+    seat = payload.seat.strip().upper()
+    voice = _TTS_VOICES.get(seat, _TTS_VOICES["A"])
+    try:
+        resp = await _get_http().post(
+            _TTS_BASE_URL + "/audio/speech",
+            json={"model": _TTS_MODEL, "input": payload.text.strip(), "voice": voice, "response_format": "mp3"},
+            headers={"Authorization": f"Bearer {_TTS_API_KEY}", "Accept": "audio/mpeg"},
+            timeout=httpx.Timeout(45.0, connect=8.0, read=40.0, write=10.0),
+        )
+        if resp.status_code != 200:
+            return JSONResponse(
+                {"ok": False, "error": f"TTS sağlayıcısı HTTP {resp.status_code} döndürdü.", "error_code": "tts_upstream_error"},
+                status_code=502,
+            )
+        content_type = (resp.headers.get("content-type") or "audio/mpeg").split(";", 1)[0].strip().lower()
+        if not content_type.startswith("audio/") or not resp.content:
+            return JSONResponse({"ok": False, "error": "TTS sağlayıcısından ses verisi alınamadı.", "error_code": "tts_invalid_response"}, status_code=502)
+        return Response(
+            content=resp.content,
+            media_type=content_type,
+            headers={"Cache-Control": "no-store", "X-TTS-Provider": "configured-openai-compatible"},
+        )
+    except Exception:
+        return JSONResponse({"ok": False, "error": "TTS sağlayıcısına ulaşılamadı.", "error_code": "tts_connection_error"}, status_code=502)
+
+
 # ── Ana proxy: tek atış (non-stream) ────────────────────────────────────
-# ── Faz 6 (S2): API kimlik kâsası uçları ───────────────────────────────
-@app.post("/api/credentials")
-async def credentials_save(payload: dict):
-    """Koltuğun (base_url, api_key, model) üçlüsünü sunucu tarafında saklar."""
-    seat = (payload.get("seat") or "").strip().upper()
-    if seat not in engine.VALID_CRED_SEATS:
-        return JSONResponse({"ok": False, "error": f"Geçersiz koltuk: {seat!r}"}, status_code=400)
-    api_key = (payload.get("api_key") or "").strip()
-    base_url = (payload.get("base_url") or "").strip()
-    model = (payload.get("model") or "").strip()
-    if not api_key and not base_url:
-        return JSONResponse({"ok": False, "error": "Saklanacak anahtar veya uç adresi yok."}, status_code=400)
-    if base_url:
-        verr = _validate_base_url(base_url)
-        if verr:
-            return JSONResponse({"ok": False, "error": verr}, status_code=400)
-    ok = engine.save_api_credential(seat, base_url, api_key, model)
-    if not ok:
-        return JSONResponse({"ok": False, "error": "Kasa yazımı başarısız."}, status_code=500)
-    cred = engine.get_api_credential(seat)
-    key = cred.get("api_key", "") if cred else ""
-    return {
-        "ok": True,
-        "seat": seat,
-        "key_hint": ("…" + key[-4:]) if key else "",
-    }
+# Sunucu tarafındaki eski API anahtarı kasası kaldırıldı: uçlar yeni anahtar
+# kabul etmez ve eski SQLite kayıtları sohbet isteklerinde kullanılmaz.
+@app.api_route("/api/credentials", methods=["GET", "POST", "PUT", "DELETE"])
+async def credentials_vault_disabled():
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": "Sunucu anahtarı kasası devre dışı. Sağlayıcı anahtarını tarayıcıdaki koltuk ayarlarından bağlayın.",
+            "error_code": "credential_vault_disabled",
+        },
+        status_code=410,
+    )
 
 
-@app.get("/api/credentials")
-async def credentials_list():
-    """Her koltuğun kâsa durumu (ham anahtar ASLA dönmez)."""
-    return {"ok": True, "credentials": engine.list_api_credentials()}
-
-
-@app.delete("/api/credentials/{seat}")
-async def credentials_delete(seat: str):
-    seat = seat.strip().upper()
-    if seat not in engine.VALID_CRED_SEATS:
-        return JSONResponse({"ok": False, "error": f"Geçersiz koltuk: {seat!r}"}, status_code=400)
-    ok = engine.delete_api_credential(seat)
-    return {"ok": ok, "seat": seat, "deleted": ok}
+@app.api_route("/api/credentials/{seat}", methods=["GET", "POST", "PUT", "DELETE"])
+async def credentials_seat_vault_disabled(seat: str):
+    return await credentials_vault_disabled()
 
 
 def _extract_usage_telemetry(data: dict) -> dict:
@@ -989,7 +1101,7 @@ async def chat(payload: ChatPayload, request: Request):
     )
 
     targets: list[tuple[str, str, str, str]] = [(_clean_base(base), api_key, model, _provider_label_for_url(base))]
-    if payload.use_pool and not payload.base_url:
+    if payload.use_pool and payload.allow_provider_fallback and not payload.base_url:
         targets.extend(_fallback_candidates(payload.seat, base))
 
     last_err = "Yapay zeka sunucusundan yanıt alınamadı."
@@ -1038,7 +1150,14 @@ async def chat(payload: ChatPayload, request: Request):
             data = resp.json()
             raw_content = _strip_think_tags(data["choices"][0]["message"]["content"])
             content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
-            out_payload: dict = {"ok": True, "content": content, "provider_label": t_label, "model": t_model}
+            out_payload: dict = {
+                "ok": True,
+                "content": content,
+                "provider_label": t_label,
+                "provider_id": _provider_id_for_url(t_base),
+                "model": t_model,
+                "provider_fallback_used": idx > 0,
+            }
             if payload.cognitive_session_id and payload.auto_audit:
                 audit_run = await _run_live_audit_and_repair(
                     payload,
@@ -1101,7 +1220,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
         _prepare_cognitive_messages(payload.messages, payload.seat, payload.cognitive_character_id, payload.cognitive_session_id)
     )
     targets: list[tuple[str, str, str, str]] = [(_clean_base(base), api_key, model, _provider_label_for_url(base))]
-    if payload.use_pool and not payload.base_url:
+    if payload.use_pool and payload.allow_provider_fallback and not payload.base_url:
         targets.extend(_fallback_candidates(payload.seat, base))
 
     async def event_generator():
@@ -1156,7 +1275,12 @@ async def chat_stream(payload: ChatPayload, request: Request):
                         yield "data: " + json.dumps({"error": last_err, "error_code": last_code}, ensure_ascii=False) + "\n\n"
                         return
 
-                    yield "data: " + json.dumps({"meta": {"provider": t_label, "model": t_model}}, ensure_ascii=False) + "\n\n"
+                    yield "data: " + json.dumps({"meta": {
+                    "provider": t_label,
+                    "provider_id": _provider_id_for_url(t_base),
+                    "model": t_model,
+                    "provider_fallback_used": idx > 0,
+                }}, ensure_ascii=False) + "\n\n"
                     try:
                         poll_data = resp.json()
                         raw_content = _strip_think_tags(poll_data["choices"][0]["message"]["content"])
@@ -1239,7 +1363,12 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     yield "data: " + json.dumps({"error": last_err, "error_code": last_code}, ensure_ascii=False) + "\n\n"
                     return
 
-                yield "data: " + json.dumps({"meta": {"provider": t_label, "model": t_model}}, ensure_ascii=False) + "\n\n"
+                yield "data: " + json.dumps({"meta": {
+                    "provider": t_label,
+                    "provider_id": _provider_id_for_url(t_base),
+                    "model": t_model,
+                    "provider_fallback_used": idx > 0,
+                }}, ensure_ascii=False) + "\n\n"
                 ctype = resp.headers.get("content-type", "")
 
                 # Bazı uçlar stream bayrağını yok sayıp düz JSON döndürür → tek parça yayınla

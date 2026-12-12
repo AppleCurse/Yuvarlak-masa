@@ -20,6 +20,21 @@ function assert(cond, label) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+function setSeatKeys(w, includeCustom = false, sharedProvider = false) {
+  const seats = ["A", "B", "C", "D", "E", "F", "K", ...(includeCustom ? ["G"] : [])];
+  const cfg = {};
+  seats.forEach((seat, i) => {
+    cfg[seat] = {
+      provider_id: sharedProvider ? "one-provider" : `provider-${seat}`,
+      provider_name: sharedProvider ? "One provider" : `Provider ${seat}`,
+      base_url: `https://${sharedProvider ? "shared" : seat.toLowerCase()}.example/v1`,
+      api_key: `test-key-${seat}`,
+      model: sharedProvider ? "same-model" : `model-${seat}`
+    };
+  });
+  w.localStorage.setItem("ym_personal_seats_v2", JSON.stringify(cfg));
+}
+
 const posts = [];
 function makeSSE(chunks) {
   const enc = new TextEncoder();
@@ -119,6 +134,12 @@ async function runDebate(d, w, question) {
   assert(d.getElementById("optArchive") && !d.getElementById("optArchive").checked, "19 gizlilik: arşiv onay kutusu varsayılan kapalı");
   assert((d.getElementById("archiveHint").textContent || "").length > 20, "20 gizlilik: arşiv ipucu metni görünür");
 
+  // Strict honesty contract: same-provider configuration must block; distinct IDs proceed.
+  setSeatKeys(w, false, true);
+  await runDebate(d, w, "İş değişikliği yapmalı mıyım?");
+  assert(!posts.some(p => p.url.includes("/api/chat/stream")) && !d.getElementById("providersModal").classList.contains("hidden") && !d.getElementById("ptab-seats").classList.contains("hidden"), "20b sağlayıcı dürüstlüğü: aynı provider/model engellenir ve ayrı sağlayıcı kurulumu açılır");
+  d.getElementById("closeProvidersBtn").click();
+  setSeatKeys(w);
   await runDebate(d, w, "İş değişikliği yapmalı mıyım?");
 
   assert(d.getElementById("landingStage").classList.contains("hidden"), "21 canlı: sahne gizlenir, tartışma alanı açılır");
@@ -178,6 +199,7 @@ async function runDebate(d, w, question) {
   optArchive.dispatchEvent(new w.Event("change"));
   await sleep(30);
 
+  setSeatKeys(w, true, false);
   await runDebate(d, w, "Kendi işimi kurmalı mıyım?");
 
   const startPosts = posts.filter(p => p.url.includes("/api/session/start"));
