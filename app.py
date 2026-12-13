@@ -90,6 +90,12 @@ try:
     _RATE_LIMIT_PER_MIN = max(0, int(os.environ.get("KONSUL_RATE_LIMIT_PER_MIN", "60")))
 except ValueError:
     _RATE_LIMIT_PER_MIN = 60
+try:
+    _AUDIT_RATE_LIMIT_PER_MIN = max(1, int(os.environ.get("KONSUL_AUDIT_RATE_LIMIT_PER_MIN", "10")))
+except ValueError:
+    _AUDIT_RATE_LIMIT_PER_MIN = 10
+_AUDIT_MAX_TEXT_CHARS = 12000
+_AUDIT_MAX_BODY_BYTES = 65536
 _RATE_WINDOW_S = 60.0
 _MAX_TRACKED_RATE_IPS = 8192
 _rate_hits: dict[str, list[float]] = {}
@@ -160,9 +166,15 @@ def _client_ip(request: Request) -> str:
     return str(peer_ip)
 
 
-def _check_rate_limit(request: Request):
+def _check_rate_limit(request: Request, limit_override: int | None = None):
     """Sınır aşıldıysa 429 JSONResponse, yoksa None döner."""
-    if _RATE_LIMIT_PER_MIN <= 0:
+    if limit_override is None:
+        effective_limit = _RATE_LIMIT_PER_MIN
+    elif _RATE_LIMIT_PER_MIN <= 0:
+        effective_limit = max(1, int(limit_override))
+    else:
+        effective_limit = min(_RATE_LIMIT_PER_MIN, max(1, int(limit_override)))
+    if effective_limit <= 0:
         return None
     import time as _time
     ip = _client_ip(request)
@@ -181,10 +193,10 @@ def _check_rate_limit(request: Request):
         hits = _rate_hits[ip] = []
     while hits and hits[0] <= cutoff:
         hits.pop(0)
-    if len(hits) >= _RATE_LIMIT_PER_MIN:
+    if len(hits) >= effective_limit:
         retry_after = max(1, int(hits[0] + _RATE_WINDOW_S - now) + 1)
         return JSONResponse(
-            {"ok": False, "error": f"Hız sınırı aşıldı — dakikada en fazla {_RATE_LIMIT_PER_MIN} model çağrısı. {retry_after} sn sonra tekrar deneyin.",
+            {"ok": False, "error": f"Hız sınırı aşıldı — dakikada en fazla {effective_limit} çağrı. {retry_after} sn sonra tekrar deneyin.",
              "retry_after": retry_after},
             status_code=429,
             headers={"Retry-After": str(retry_after)},
@@ -1439,7 +1451,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                             raise ValueError("empty")
                         yield "data: " + json.dumps({"delta": content}, ensure_ascii=False) + "\n\n"
                         if payload.cognitive_session_id and payload.auto_audit:
-                            audit_run = await _run_live_audit_and_repair(
+                            audit_task = asyncio.create_task(_run_live_audit_and_repair(
                                 payload,
                                 prepared_messages,
                                 content,
@@ -1449,7 +1461,15 @@ async def chat_stream(payload: ChatPayload, request: Request):
                                 t_model=t_model,
                                 t_label=t_label,
                                 usage=_extract_usage_telemetry(poll_data),
-                            )
+                            ))
+                            audit_run = None
+                            async for event in _audit_progress_events(audit_task, request):
+                                if event.get("heartbeat"):
+                                    yield "data: " + json.dumps({"heartbeat": True, "audit_status": "checking"}, ensure_ascii=False) + "\n\n"
+                                else:
+                                    audit_run = event.get("audit_run")
+                            if audit_run is None:
+                                return
                             if audit_run["final_content"] != content:
                                 yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
                             yield "data: " + json.dumps({"audit": {
@@ -1460,6 +1480,8 @@ async def chat_stream(payload: ChatPayload, request: Request):
                                 "initial_quality": audit_run["initial_quality"],
                                 "final_quality": audit_run["final_quality"],
                                 "has_unverified_claims": audit_run["has_unverified_claims"],
+                                "audit_persisted": audit_run.get("audit_persisted", False),
+                                "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
                             }}, ensure_ascii=False) + "\n\n"
                         yield "data: [DONE]\n\n"
                         return
@@ -1892,12 +1914,23 @@ async def session_audits_get(sid: str, request: Request, limit: int = 20):
 
 @app.post("/api/neuro/audit")
 async def neuro_audit_endpoint(payload: dict, request: Request):
+    content_length = request.headers.get("content-length", "")
+    if content_length.isdigit() and int(content_length) > _AUDIT_MAX_BODY_BYTES:
+        return JSONResponse({"ok": False, "error": "Denetim isteği çok büyük."}, status_code=413)
+    limited = _check_rate_limit(request, limit_override=_AUDIT_RATE_LIMIT_PER_MIN)
+    if limited is not None:
+        return limited
     sid = (payload.get("session_id") or "").strip()
     denied = _require_session_owner(sid, request)
     if denied is not None:
         return denied
-    text = str(payload.get("response_text") or "")
+    raw_text = payload.get("response_text")
     revised = payload.get("revised_text")
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return JSONResponse({"ok": False, "error": "Denetim metni boş veya geçersiz."}, status_code=400)
+    if len(raw_text) > _AUDIT_MAX_TEXT_CHARS or (revised is not None and (not isinstance(revised, str) or len(revised) > _AUDIT_MAX_TEXT_CHARS)):
+        return JSONResponse({"ok": False, "error": "Denetim metni karakter sınırını aşıyor."}, status_code=413)
+    text = raw_text
     context_key = _cognitive_context_key_for_session(sid)
     common = {
         "seat": str(payload.get("seat") or ""),

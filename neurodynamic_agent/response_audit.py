@@ -386,7 +386,7 @@ def link_claims_to_evidence(
             ev_nums = _extract_numbers(ev.claim_text)
             claim_polarity = _stance_polarity(claim.text)
             evidence_polarity = _stance_polarity(ev.claim_text)
-            if claim_nums and ev_nums and set(claim_nums) != set(ev_nums):
+            if claim_nums and ev_nums and not set(claim_nums).issubset(set(ev_nums)):
                 contradicted = True
             elif claim_polarity and evidence_polarity and claim_polarity != evidence_polarity:
                 # A source backing the opposite stance cannot ground this claim.

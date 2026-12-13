@@ -615,6 +615,78 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertTrue(repair_res.json()["audit"]["repair_blocked_by_quota"])
         self.assertEqual(repair_res.json()["audit"]["status"], "repair_quota_blocked")
 
+    def test_21_unrelated_evidence_numbers_do_not_contradict_matching_value(self) -> None:
+        supporting = EvidenceRecord(
+            evidence_id="rent-2024",
+            claim_text="2024 yılında kira getirisi yıllık %4 olarak doğrulandı.",
+            verdict="supported",
+            source="Resmî veri",
+            source_type="external_fact_check",
+        )
+        correct = audit_response("Kira getirisi yıllık %4.", evidence=[supporting])
+        self.assertEqual(correct.claims[0].grounding_status, "supported")
+
+        wrong_value = EvidenceRecord(
+            evidence_id="rent-2024-wrong",
+            claim_text="2024 yılında kira getirisi yıllık %5 olarak doğrulandı.",
+            verdict="supported",
+            source="Resmî veri",
+            source_type="external_fact_check",
+        )
+        incorrect = audit_response("Kira getirisi yıllık %4.", evidence=[wrong_value])
+        self.assertEqual(incorrect.claims[0].grounding_status, "contradicted")
+
+    def test_22_manual_audit_endpoint_has_text_and_rate_limits(self) -> None:
+        sid = "faz15-manual-audit-limit"
+        owner = "manual-audit-owner-123"
+        self._start_session(sid, owner)
+        headers = {"X-Owner-Token": owner}
+        with patch.object(self.app_mod, "_AUDIT_RATE_LIMIT_PER_MIN", 1):
+            self.app_mod._rate_hits.clear()
+            too_large = self.client.post("/api/neuro/audit", headers=headers, json={
+                "session_id": sid, "response_text": "x" * 12001,
+            })
+            self.assertEqual(too_large.status_code, 413)
+            self.app_mod._rate_hits.clear()
+            first = self.client.post("/api/neuro/audit", headers=headers, json={
+                "session_id": sid, "response_text": "Kira getirisi yıllık %4 olarak açıklandı.",
+            })
+            second = self.client.post("/api/neuro/audit", headers=headers, json={
+                "session_id": sid, "response_text": "İkinci denetim isteği.",
+            })
+        self.app_mod._rate_hits.clear()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 429, second.text)
+
+    def test_23_pollinations_stream_sends_audit_heartbeats(self) -> None:
+        sid = "faz15-pollinations-heartbeat"
+        owner = "pollinations-heartbeat-owner"
+        self._start_session(sid, owner)
+        _MOCK_STATE.reset([{"content": "Başlangıç yanıtı."}])
+
+        async def slow_audit(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            return {
+                "final_content": "Düzeltilmiş yanıt.", "status": "repaired_improved",
+                "repair_attempted": True, "repair_attempts_used": 1, "repair_succeeded": True,
+                "initial_quality": 0.4, "final_quality": 0.8,
+                "has_unverified_claims": False, "comparison": {"improved": True},
+                "versions": [], "audit_id": "aud-poll", "audit_persisted": True,
+            }
+
+        with patch.object(self.app_mod, "_is_pollinations", return_value=True):
+            with patch.object(self.app_mod, "_AUDIT_SSE_HEARTBEAT_SECONDS", 0.01):
+                with patch.object(self.app_mod, "_run_live_audit_and_repair", side_effect=slow_audit):
+                    response = self.client.post("/api/chat/stream", json={
+                        "base_url": self.base_url, "api_key": "test-key", "model": "mock-model-v1",
+                        "seat": "A", "cognitive_session_id": sid, "owner_token": owner,
+                        "messages": [{"role": "user", "content": "Kısa konu"}],
+                    })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"heartbeat": true', response.text)
+        self.assertIn('"replace": "Düzeltilmiş yanıt."', response.text)
+        self.assertIn("[DONE]", response.text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
