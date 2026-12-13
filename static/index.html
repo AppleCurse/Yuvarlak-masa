@@ -1417,6 +1417,9 @@
             if (obj.audit && obj.audit.audit_error_code) {
               showToast("Yanıt geldi; denetim kaydı geçici olarak saklanamadı.");
             }
+            if (obj.audit && obj.audit.repair_blocked_by_quota) {
+              showToast("İlk yanıt gösterildi; kota nedeniyle düzeltme denemesi yapılamadı.");
+            }
             if (obj.delta) {
               firstChunkSeen = true;
               bumpIdleTimer();

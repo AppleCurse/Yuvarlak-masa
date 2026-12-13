@@ -1100,6 +1100,7 @@ async def _run_live_audit_and_repair(
     prepared_messages: list[dict],
     initial_content: str,
     *,
+    request: Request,
     t_base: str,
     t_key: str,
     t_model: str,
@@ -1112,6 +1113,12 @@ async def _run_live_audit_and_repair(
     u = usage or {}
 
     async def _repair_callback(repair_messages: list[dict]) -> dict:
+        q_msg, q_code = _check_free_trial_quota(payload, request)
+        if q_msg:
+            return {
+                "content": "", "model": t_model, "provider": t_label,
+                "quota_blocked": True, "quota_error_code": q_code,
+            }
         try:
             return await _call_upstream_once(
                 t_base,
@@ -1152,6 +1159,7 @@ async def _run_live_audit_and_repair(
             "status": "audit_unavailable",
             "repair_attempted": False,
             "repair_attempts_used": 0,
+            "repair_blocked_by_quota": False,
             "repair_succeeded": False,
             "initial_quality": None,
             "final_quality": None,
@@ -1222,6 +1230,10 @@ async def chat(payload: ChatPayload, request: Request):
     last_err = "Yapay zeka sunucusundan yanıt alınamadı."
     last_code = "upstream_error"
     for idx, (t_base, t_key, t_model, t_label) in enumerate(targets):
+        if idx > 0:
+            q_msg, q_code = _check_free_trial_quota(payload, request)
+            if q_msg:
+                return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
         if _validate_base_url(t_base):
             continue
         is_pool_target = _is_pollinations(t_base) or (payload.use_pool and not payload.base_url)
@@ -1240,6 +1252,10 @@ async def chat(payload: ChatPayload, request: Request):
             max_tries = 2
             async with _pollinations_guard(t_base, max_wait=10.0):
                 for attempt in range(max_tries):
+                    if attempt > 0:
+                        q_msg, q_code = _check_free_trial_quota(payload, request)
+                        if q_msg:
+                            return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
                     resp = await asyncio.wait_for(
                         _get_http().post(
                             _clean_base(t_base) + "/chat/completions",
@@ -1278,6 +1294,7 @@ async def chat(payload: ChatPayload, request: Request):
                     payload,
                     prepared_messages,
                     content,
+                    request=request,
                     t_base=t_base,
                     t_key=t_key,
                     t_model=t_model,
@@ -1291,6 +1308,7 @@ async def chat(payload: ChatPayload, request: Request):
                     "status": audit_run["status"],
                     "repair_attempted": audit_run["repair_attempted"],
                     "repair_attempts_used": audit_run["repair_attempts_used"],
+                    "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
                     "repair_succeeded": audit_run["repair_succeeded"],
                     "initial_quality": audit_run["initial_quality"],
                     "final_quality": audit_run["final_quality"],
@@ -1349,6 +1367,11 @@ async def chat_stream(payload: ChatPayload, request: Request):
         last_err = "Yanıt alınamadı."
         last_code = "upstream_error"
         for idx, (t_base, t_key, t_model, t_label) in enumerate(targets):
+            if idx > 0:
+                q_msg, q_code = _check_free_trial_quota(payload, request)
+                if q_msg:
+                    yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                    return
             if _validate_base_url(t_base):
                 continue
             is_poll = _is_pollinations(t_base)
@@ -1370,6 +1393,11 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     poll_timeout = httpx.Timeout(22.0, connect=6.0, read=22.0, write=10.0)
                     async with _pollinations_guard(t_base, max_wait=10.0):
                         for attempt in range(2):
+                            if attempt > 0:
+                                q_msg, q_code = _check_free_trial_quota(payload, request)
+                                if q_msg:
+                                    yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                                    return
                             if await request.is_disconnected():
                                 return
                             resp = await _get_http().post(
@@ -1415,6 +1443,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                                 payload,
                                 prepared_messages,
                                 content,
+                                request=request,
                                 t_base=t_base,
                                 t_key=t_key,
                                 t_model=t_model,
@@ -1427,6 +1456,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                                 "status": audit_run["status"],
                                 "repair_succeeded": audit_run["repair_succeeded"],
                                 "repair_attempts_used": audit_run["repair_attempts_used"],
+                                "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
                                 "initial_quality": audit_run["initial_quality"],
                                 "final_quality": audit_run["final_quality"],
                                 "has_unverified_claims": audit_run["has_unverified_claims"],
@@ -1451,6 +1481,11 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     body["max_tokens"] = payload.max_tokens
                 stream_timeout = httpx.Timeout(28.0, connect=8.0, read=25.0, write=10.0)
                 for attempt in range(2):
+                    if attempt > 0:
+                        q_msg, q_code = _check_free_trial_quota(payload, request)
+                        if q_msg:
+                            yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                            return
                     if await request.is_disconnected():
                         return
                     req = _get_http().build_request(
@@ -1516,6 +1551,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                             payload,
                             prepared_messages,
                             content,
+                            request=request,
                             t_base=t_base,
                             t_key=t_key,
                             t_model=t_model,
@@ -1536,6 +1572,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                             "status": audit_run["status"],
                             "repair_attempted": audit_run["repair_attempted"],
                             "repair_attempts_used": audit_run["repair_attempts_used"],
+                            "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
                             "repair_succeeded": audit_run["repair_succeeded"],
                             "initial_quality": audit_run["initial_quality"],
                             "final_quality": audit_run["final_quality"],
@@ -1603,6 +1640,7 @@ async def chat_stream(payload: ChatPayload, request: Request):
                             payload,
                             prepared_messages,
                             cleaned,
+                            request=request,
                             t_base=t_base,
                             t_key=t_key,
                             t_model=t_model,

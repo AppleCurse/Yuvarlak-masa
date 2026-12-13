@@ -734,6 +734,7 @@ async def run_autonomous_audit_and_repair(
             has_unverified_claims=has_unverified,
         ).to_dict()
         result["audit_persisted"] = False
+        result["repair_blocked_by_quota"] = False
         if persist and sid and engine.session_exists(sid):
             try:
                 result["audit_id"] = engine.record_response_audit_run(
@@ -751,9 +752,9 @@ async def run_autonomous_audit_and_repair(
     latest_content = initial_content
     latest_report = initial_report
     attempts_used = 0
+    quota_blocked = False
 
     for attempt_idx in range(1, capped_repairs + 1):
-        attempts_used = attempt_idx
         repair_msgs = build_repair_messages(
             list(messages),
             latest_content,
@@ -762,6 +763,10 @@ async def run_autonomous_audit_and_repair(
             purpose=effective_purpose,
         )
         rep = await repair_fn(repair_msgs)
+        if rep.get("quota_blocked"):
+            quota_blocked = True
+            break
+        attempts_used = attempt_idx
         rep_content = str(rep.get("content") or "").strip()
         if not rep_content:
             break
@@ -798,7 +803,9 @@ async def run_autonomous_audit_and_repair(
 
     comparison = compare_audits(initial_report, best_report)
     repair_succeeded = best_report.quality_score > initial_report.quality_score
-    if repair_succeeded:
+    if quota_blocked:
+        status = "repair_quota_blocked"
+    elif repair_succeeded:
         status = "repaired_improved"
     elif attempts_used >= capped_repairs:
         status = "max_attempts_reached"
@@ -824,6 +831,7 @@ async def run_autonomous_audit_and_repair(
         has_unverified_claims=has_unverified,
     ).to_dict()
     result["audit_persisted"] = False
+    result["repair_blocked_by_quota"] = quota_blocked
 
     if persist and sid and engine.session_exists(sid):
         try:

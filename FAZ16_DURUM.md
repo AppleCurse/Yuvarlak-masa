@@ -41,7 +41,7 @@
 
 - `python -m py_compile app.py engine.py neuro_bridge.py`: başarılı.
 - Ana sayfa jsdom: **91/91**.
-- Faz15 hedefli testleri (sahiplik, kullanıcı kanıtı, sağlayıcı yedeği, veritabanı hatası, JSON/SSE akışı, IP sınırı ve kanıt kutbu): **19/19**.
+- Faz15 hedefli testleri (sahiplik, kullanıcı kanıtı, onarım/yedek kota sayımı, veritabanı hatası, JSON/SSE akışı, IP sınırı ve kanıt kutbu): **20/20**.
 - Faz16 E2E (BYOK, kapalı kasa, POST ping, SSRF, sağlayıcı kimliği ve mock TTS): **22/22**.
 - `bash tests/run_all.sh`: **TÜMÜ YEŞİL**. Windows sonunda bazı eski testler geçici SQLite dosyalarını silerken zararsız `PermissionError` uyarısı yazıyor; test süreci başarıyla bitiyor.
 - Bu doğrulamada gerçek dış LLM veya gerçek TTS sağlayıcısına istek gönderilmedi.

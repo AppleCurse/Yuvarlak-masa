@@ -577,6 +577,44 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(report.claims[0].grounding_status, "contradicted")
         self.assertIn("unverified_claims", {issue.code for issue in report.issues})
 
+    def test_20_pool_quota_counts_fallback_and_repair_calls(self) -> None:
+        quota_calls = []
+
+        def charge_quota(*args, **kwargs):
+            quota_calls.append(1)
+            if len(quota_calls) == 1:
+                return True, {"reason": "ok"}
+            return False, {"reason": "session_call_limit"}
+
+        primary = (self.base_url, "primary-key", "primary-model", None)
+        backup = ("https://backup.example/v1", "backup-key", "backup-model", "Backup API")
+        with patch.object(self.app_mod, "_configured_server_providers", return_value=[{"id": "fake"}]), patch.object(self.engine, "consume_free_trial_call", side_effect=charge_quota), patch.object(self.app_mod, "_resolve_endpoint", return_value=primary), patch.object(self.app_mod, "_fallback_candidates", return_value=[backup]):
+            _MOCK_STATE.reset([{"status": 500}, {"content": "backup must not run"}])
+            fallback_res = self.client.post("/api/chat", json={
+                "seat": "A", "use_pool": True, "allow_provider_fallback": True,
+                "messages": [{"role": "user", "content": "İlk sağlayıcıyı dene."}],
+            })
+        self.assertEqual(fallback_res.status_code, 429)
+        self.assertEqual(len(_MOCK_STATE.calls), 1)
+        self.assertEqual(len(quota_calls), 2)
+
+        quota_calls.clear()
+        sid = "faz15-repair-quota"
+        owner = "repair-quota-owner-123"
+        self._start_session(sid, owner)
+        with patch.object(self.app_mod, "_configured_server_providers", return_value=[{"id": "fake"}]), patch.object(self.engine, "consume_free_trial_call", side_effect=charge_quota), patch.object(self.app_mod, "_resolve_endpoint", return_value=primary):
+            _MOCK_STATE.reset([{"content": "Kesinlikle hemen ev almalısın; kira getirisi her zaman %20 olur."}])
+            repair_res = self.client.post("/api/chat", json={
+                "seat": "A", "use_pool": True, "cognitive_session_id": sid,
+                "owner_token": owner,
+                "messages": [{"role": "user", "content": "Ev mi kira mı?"}],
+            })
+        self.assertEqual(repair_res.status_code, 200)
+        self.assertEqual(len(_MOCK_STATE.calls), 1)
+        self.assertEqual(len(quota_calls), 2)
+        self.assertTrue(repair_res.json()["audit"]["repair_blocked_by_quota"])
+        self.assertEqual(repair_res.json()["audit"]["status"], "repair_quota_blocked")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
