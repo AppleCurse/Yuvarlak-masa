@@ -25,6 +25,12 @@ VALID_EVIDENCE_SOURCE_TYPES = frozenset({
     "verified_document",
 })
 
+_USER_CONTEXT_RE = re.compile(
+    r"\b(?:gelirim|gelirimiz|maaşım|maasim|birikimim|birikimimiz|bütçem|butcem|"
+    r"borcum|borçlarım|borclarim|kredim|evim|arabam|yaşım|yasim|giderim|tasarrufum)\b",
+    re.IGNORECASE,
+)
+
 REJECTED_SELF_CONFIRMATION_TYPES = frozenset({
     "model_self_confirmation",
     "peer_model_agreement",
@@ -111,6 +117,17 @@ def _extract_numbers(text: str) -> list[str]:
     return [n.replace(",", ".") for n in raw]
 
 
+def _numeric_subject_tokens(tokens: set[str]) -> set[str]:
+    generic_prefixes = (
+        "seçenek", "option", "maliyet", "cost", "fiyat", "price", "oran", "rate",
+        "yüzde", "percent", "tutar", "amount", "lira", "dolar", "euro", "usd", "eur",
+    )
+    return {
+        token for token in tokens
+        if not any(token.startswith(prefix) for prefix in generic_prefixes)
+    }
+
+
 @dataclass(frozen=True)
 class EvidenceRecord:
     """An independent evidence item linked to a claim or source."""
@@ -136,7 +153,8 @@ class EvidenceRecord:
 
     @property
     def is_independent(self) -> bool:
-        return self.source_type in VALID_EVIDENCE_SOURCE_TYPES
+        # User context is attributable, but it is not independent factual verification.
+        return self.source_type in {"external_fact_check", "verified_document"}
 
 
 @dataclass(frozen=True)
@@ -155,7 +173,7 @@ class ClaimItem:
     claim_id: str
     text: str
     claim_type: str
-    grounding_status: str = "unverified"  # supported | contradicted | unverified | acknowledged_uncertainty
+    grounding_status: str = "unverified"  # supported | contradicted | unverified | user_provided | acknowledged_uncertainty
     evidence_ids: tuple[str, ...] = ()
     evidence_source_types: tuple[str, ...] = ()
     unhedged_certainty: bool = False
@@ -343,6 +361,7 @@ def link_claims_to_evidence(
         matched_source_types: list[str] = []
         supported = False
         contradicted = False
+        user_context_matched = False
         self_rejected = False
 
         for ev in evidence:
@@ -351,6 +370,12 @@ def link_claims_to_evidence(
                 continue
             overlap = len(claim_tokens & ev_tokens) / max(1, min(len(claim_tokens), len(ev_tokens)))
             if overlap < 0.40:
+                continue
+            if ev.source_type == "user_input":
+                matched_ids.append(ev.evidence_id)
+                if ev.source_type not in matched_source_types:
+                    matched_source_types.append(ev.source_type)
+                user_context_matched = True
                 continue
             if not ev.is_independent:
                 self_rejected = True
@@ -376,6 +401,8 @@ def link_claims_to_evidence(
             status = "contradicted"
         elif supported:
             status = "supported"
+        elif user_context_matched:
+            status = "user_provided"
         else:
             status = "unverified"
 
@@ -417,10 +444,10 @@ def detect_contradictions(
                 continue
 
             t_nums = _extract_numbers(turn.text)
-            # A whole prior turn may discuss several options/numbers. Only compare
-            # a numeric pair when each side has one value; otherwise the subject
-            # cannot be aligned safely and a false contradiction is worse than omission.
-            if len(c_nums) == 1 and len(t_nums) == 1 and c_nums[0] != t_nums[0]:
+            # A whole prior turn may discuss several options/numbers. Compare only
+            # one-to-one values that also share a non-generic subject token.
+            same_subject = bool(_numeric_subject_tokens(c_tokens) & _numeric_subject_tokens(t_tokens))
+            if len(c_nums) == 1 and len(t_nums) == 1 and c_nums[0] != t_nums[0] and same_subject:
                 findings.append(
                     ContradictionFinding(
                         claim_id=claim.claim_id,
@@ -592,12 +619,12 @@ def audit_response(
     )
     missing_ignored = detect_missing_info_gaps(response_text, progress)
 
-    verifiable = [c for c in claims if c.claim_type in {"factual_claim", "recommendation"}]
+    verifiable = [
+        c for c in claims
+        if c.claim_type in {"factual_claim", "recommendation"} and c.grounding_status != "user_provided"
+    ]
     supported_count = sum(1 for c in verifiable if c.grounding_status == "supported")
-    if verifiable:
-        grounding_rate = supported_count / len(verifiable)
-    else:
-        grounding_rate = 1.0 if claims else 0.0
+    grounding_rate = supported_count / len(verifiable) if verifiable else 0.0
 
     issues: list[AuditIssue] = []
     if any(c.self_confirmation_rejected for c in claims):
@@ -766,18 +793,16 @@ def extract_user_input_evidence(user_inputs: Sequence[str]) -> tuple[EvidenceRec
         raw = item.strip()
         if not raw:
             continue
-        if not raw:
-            continue
         for part in _SENTENCE_SPLIT_RE.split(raw):
             p = part.strip()
-            if len(p) < 6:
+            if len(p) < 6 or "?" in p or not _USER_CONTEXT_RE.search(p):
                 continue
             idx += 1
             records.append(
                 EvidenceRecord(
                     evidence_id=f"usr-{idx}",
                     claim_text=p,
-                    verdict="supported",
+                    verdict="unverified",
                     source="explicit_user_input",
                     source_type="user_input",
                 )

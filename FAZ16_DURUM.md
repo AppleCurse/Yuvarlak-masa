@@ -30,7 +30,7 @@
 
 4. **Son güvenlik ve hata düzeltmeleri**
    - Sahiplik anahtarı olmadan başka bir arşivli oturumun sohbetine istek atılması engellendi.
-   - Denetim, bütün istem mesajlarından değil arayüzün ayrı gönderdiği kullanıcı metinlerinden kanıt alıyor; konuşmacıların alıntıları kullanıcı kanıtı sayılmıyor.
+   - Denetim, bütün istem mesajlarından değil ayrı gönderilen kullanıcı metinlerinden bağlam alıyor. Sorular ve genel doğrulanmamış iddialar kanıt sayılmıyor; kişisel bilgiler `user_provided` olarak işaretleniyor, dış kaynakla doğrulanmış gibi puanlanmıyor. Konuşmacı alıntıları kullanıcı kanıtı sayılmıyor.
    - Olumsuz/doğrulanmamış kaynak sonuçları “destekli” sayılmıyor; ters anlamlı kanıt iddiayı destekleyemiyor.
    - Belirsizlik cümlesindeki ayrı sayısal iddialar denetimden kaçmıyor; IP başlıkları yalnızca güvenilen vekillerden kabul ediliyor, TTS sayaçlarının kayıt sayısı sınırlandırılıyor.
    - Sayısal çelişki yalnızca tekil değerler kıyaslanabildiğinde raporlanıyor; olumsuz tavır kalıpları ayrı sınıflandırılıyor.

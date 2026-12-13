@@ -302,7 +302,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
             "Gelecek yıl konut arzı %70 düşecektir."
         )
         report = audit_response(text, evidence=list(user_ev) + [ext_ev])
-        self.assertEqual(report.claims[0].grounding_status, "supported")
+        self.assertEqual(report.claims[0].grounding_status, "user_provided")
         self.assertEqual(report.claims[0].evidence_source_types, ("user_input",))
         self.assertEqual(report.claims[1].grounding_status, "supported")
         self.assertEqual(report.claims[1].evidence_source_types, ("external_fact_check",))
@@ -310,16 +310,19 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
 
     def test_6_embedded_transcript_is_not_user_evidence(self) -> None:
         claim = "Konut arzı gelecek yıl %70 düşecektir."
+        self.assertEqual(extract_user_input_evidence([claim]), ())
+        self.assertEqual(extract_user_input_evidence(["Konut arzı gelecek yıl %70 düşecek mi?"]), ())
         prompt = [{"role": "user", "content": f"Önceki modelin sözü: {claim}"}]
         untrusted = asyncio.run(self.neuro_bridge.run_autonomous_audit_and_repair(
             "", claim, messages=prompt, user_input_evidence=[], persist=False,
         ))
         self.assertEqual(untrusted["initial_report"]["claims"][0]["grounding_status"], "unverified")
 
+        personal_claim = "Aylık gelirim 85000 TL seviyesindedir."
         trusted = asyncio.run(self.neuro_bridge.run_autonomous_audit_and_repair(
-            "", claim, messages=prompt, user_input_evidence=[claim], persist=False,
+            "", personal_claim, messages=prompt, user_input_evidence=[personal_claim], persist=False,
         ))
-        self.assertEqual(trusted["initial_report"]["claims"][0]["grounding_status"], "supported")
+        self.assertEqual(trusted["initial_report"]["claims"][0]["grounding_status"], "user_provided")
         self.assertEqual(trusted["initial_report"]["claims"][0]["evidence_source_types"], ["user_input"])
 
     def test_7_migration_and_old_session_compatibility(self) -> None:
@@ -549,6 +552,10 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         )
         consistent = audit_response("Seçenek Alpha maliyeti 20 liradır.", prior_turns=[prior_multi])
         self.assertNotIn("numeric_conflict", {item.kind for item in consistent.contradictions})
+
+        prior_other_option = PriorTurn(turn_index=1, speaker="A", text="Seçenek Beta maliyeti 30 liradır.")
+        other_option = audit_response("Seçenek Alpha maliyeti 20 liradır.", prior_turns=[prior_other_option])
+        self.assertNotIn("numeric_conflict", {item.kind for item in other_option.contradictions})
 
         prior_single = PriorTurn(turn_index=1, speaker="A", text="Seçenek Alpha maliyeti 30 liradır.")
         numeric_conflict = audit_response("Seçenek Alpha maliyeti 20 liradır.", prior_turns=[prior_single])
