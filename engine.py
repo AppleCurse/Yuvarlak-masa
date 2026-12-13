@@ -811,7 +811,8 @@ def get_session_fact_checks(session_id: str) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def record_response_audit(
+def _insert_response_audit(
+    conn,
     session_id: str,
     seat: str,
     character_id: str,
@@ -821,28 +822,42 @@ def record_response_audit(
 ) -> str:
     audit_id = f"aud-{uuid.uuid4().hex[:10]}"
     strategy = report.get("repair_strategy") or {}
+    conn.execute(
+        "INSERT INTO response_audits "
+        "(id, session_id, seat, character_id, context_key, purpose, quality_score, "
+        "evidence_grounding_rate, purpose_alignment_score, contradiction_count, "
+        "strategy_id, report_json, comparison_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            audit_id,
+            (session_id or "").strip(),
+            (seat or "").strip().upper(),
+            (character_id or "").strip(),
+            context_key,
+            report.get("purpose"),
+            float(report.get("quality_score", 0.0)),
+            float(report.get("evidence_grounding_rate", 0.0)),
+            float(report.get("purpose_alignment_score", 0.0)),
+            len(report.get("contradictions") or ()),
+            str(strategy.get("strategy_id") or "maintain_course"),
+            json.dumps(report, ensure_ascii=False),
+            json.dumps(comparison, ensure_ascii=False) if comparison is not None else None,
+        ),
+    )
+    return audit_id
+
+
+def record_response_audit(
+    session_id: str,
+    seat: str,
+    character_id: str,
+    context_key: Optional[str],
+    report: Dict[str, Any],
+    comparison: Optional[Dict[str, Any]] = None,
+) -> str:
     with get_db() as conn:
-        conn.execute(
-            "INSERT INTO response_audits "
-            "(id, session_id, seat, character_id, context_key, purpose, quality_score, "
-            "evidence_grounding_rate, purpose_alignment_score, contradiction_count, "
-            "strategy_id, report_json, comparison_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                audit_id,
-                (session_id or "").strip(),
-                (seat or "").strip().upper(),
-                (character_id or "").strip(),
-                context_key,
-                report.get("purpose"),
-                float(report.get("quality_score", 0.0)),
-                float(report.get("evidence_grounding_rate", 0.0)),
-                float(report.get("purpose_alignment_score", 0.0)),
-                len(report.get("contradictions") or ()),
-                str(strategy.get("strategy_id") or "maintain_course"),
-                json.dumps(report, ensure_ascii=False),
-                json.dumps(comparison, ensure_ascii=False) if comparison is not None else None,
-            ),
+        audit_id = _insert_response_audit(
+            conn, session_id, seat, character_id, context_key, report, comparison,
         )
         conn.commit()
     return audit_id
@@ -864,20 +879,15 @@ def record_response_audit_run(
     context_key: Optional[str],
     run_result: Dict[str, Any],
 ) -> str:
-    """Persist an autonomous audit run along with initial and all revision versions."""
+    """Persist audit and all revisions atomically so storage errors leave no partial run."""
     final_report = run_result.get("final_report") or {}
     comparison = run_result.get("comparison")
-    audit_id = record_response_audit(
-        session_id=session_id,
-        seat=seat,
-        character_id=character_id,
-        context_key=context_key,
-        report=final_report,
-        comparison=comparison,
-    )
     selected_idx = int(run_result.get("selected_attempt_index", 0))
     versions = run_result.get("versions") or ()
     with get_db() as conn:
+        audit_id = _insert_response_audit(
+            conn, session_id, seat, character_id, context_key, final_report, comparison,
+        )
         for v in versions:
             rev_id = f"rev-{uuid.uuid4().hex[:10]}"
             idx = int(v.get("attempt_index", 0))

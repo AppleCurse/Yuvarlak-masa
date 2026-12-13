@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Faz 15 — Otonom denetim ve sınırlı düzeltme motoru testleri."""
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 import httpx
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -19,6 +21,7 @@ if REPO not in sys.path:
 
 from neurodynamic_agent.response_audit import (
     EvidenceRecord,
+    PriorTurn,
     audit_response,
     extract_user_input_evidence,
 )
@@ -44,6 +47,10 @@ def _mock_transport_handler(request: httpx.Request) -> httpx.Response:
     spec = _MOCK_STATE.responses[idx]
     if spec.get("status"):
         return httpx.Response(int(spec["status"]), text=str(spec.get("body") or "mock upstream error"))
+    if body.get("stream") and spec.get("sse"):
+        event = {"choices": [{"delta": {"content": spec["content"]}}]}
+        data = "data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=data)
     payload = {
         "id": f"mock-{len(_MOCK_STATE.calls)}",
         "choices": [{"message": {"role": "assistant", "content": spec["content"]}}],
@@ -135,6 +142,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
             "seat": "A",
             "cognitive_character_id": "ilber",
             "cognitive_session_id": sid,
+            "owner_token": tok,
             "messages": [{"role": "user", "content": "Ev mi kira mı karşılaştır."}],
         })
         self.assertEqual(res.status_code, 200)
@@ -191,6 +199,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
             "seat": "A",
             "cognitive_character_id": "ilber",
             "cognitive_session_id": sid,
+            "owner_token": tok,
             "messages": [{"role": "user", "content": "Ev mi kira mı?"}],
         })
         self.assertEqual(res.status_code, 200)
@@ -236,6 +245,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
             "seat": "A",
             "cognitive_character_id": "ilber",
             "cognitive_session_id": sid,
+            "owner_token": tok,
             "messages": [{"role": "user", "content": "Ev mi kira mı?"}],
         })
         self.assertEqual(res.status_code, 200)
@@ -278,9 +288,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
             self.assertEqual(len(_MOCK_STATE.calls), 2)
 
     def test_5_distinguishes_user_input_from_external_fact_check(self) -> None:
-        user_ev = extract_user_input_evidence([
-            {"role": "user", "content": "Aylık gelirim 85000 TL seviyesindedir."}
-        ])
+        user_ev = extract_user_input_evidence(["Aylık gelirim 85000 TL seviyesindedir."])
         ext_ev = EvidenceRecord(
             evidence_id="ext-1",
             claim_text="Ortalama kira artışı yıllık %40 olarak açıklandı.",
@@ -300,7 +308,21 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(report.claims[1].evidence_source_types, ("external_fact_check",))
         self.assertEqual(report.claims[2].grounding_status, "unverified")
 
-    def test_6_migration_and_old_session_compatibility(self) -> None:
+    def test_6_embedded_transcript_is_not_user_evidence(self) -> None:
+        claim = "Konut arzı gelecek yıl %70 düşecektir."
+        prompt = [{"role": "user", "content": f"Önceki modelin sözü: {claim}"}]
+        untrusted = asyncio.run(self.neuro_bridge.run_autonomous_audit_and_repair(
+            "", claim, messages=prompt, user_input_evidence=[], persist=False,
+        ))
+        self.assertEqual(untrusted["initial_report"]["claims"][0]["grounding_status"], "unverified")
+
+        trusted = asyncio.run(self.neuro_bridge.run_autonomous_audit_and_repair(
+            "", claim, messages=prompt, user_input_evidence=[claim], persist=False,
+        ))
+        self.assertEqual(trusted["initial_report"]["claims"][0]["grounding_status"], "supported")
+        self.assertEqual(trusted["initial_report"]["claims"][0]["evidence_source_types"], ["user_input"])
+
+    def test_7_migration_and_old_session_compatibility(self) -> None:
         # Simulate a legacy DB without sessions.purpose or response_revisions
         legacy_db = Path(self._tmp.name) / "legacy.db"
         with sqlite3.connect(str(legacy_db)) as conn:
@@ -327,7 +349,7 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         audits = self.engine.get_session_audits("old-sess-1")
         self.assertEqual(len(audits), 1)
 
-    def test_7_non_archived_session_does_not_write_to_db(self) -> None:
+    def test_8_non_archived_session_does_not_write_to_db(self) -> None:
         _MOCK_STATE.reset([
             {"content": "Bu oturum sunucuda arşivlenmediği için veritabanına yazılmamalıdır."}
         ])
@@ -343,6 +365,210 @@ class Faz15AutonomousAuditTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.json()["audit"]["audit_id"])
         self.assertEqual(self.engine.get_session_audits("ephemeral-unarchived-sess"), [])
+
+    def test_9_locked_session_chat_requires_owner_before_upstream_call(self) -> None:
+        sid = "faz15-private-session"
+        owner = "private-owner-token-123"
+        self._start_session(sid, owner)
+        _MOCK_STATE.reset([{"content": "Bu yanıt üretilmemeli."}])
+        res = self.client.post("/api/chat", json={
+            "base_url": self.base_url,
+            "api_key": "test-key",
+            "model": "mock-model-v1",
+            "seat": "A",
+            "cognitive_session_id": sid,
+            "owner_token": "wrong-owner-token",
+            "messages": [{"role": "user", "content": "Başka kişinin oturumu"}],
+        })
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.json().get("error_code"), "session_owner_required")
+        self.assertEqual(_MOCK_STATE.calls, [])
+
+    def test_10_mixed_uncertainty_does_not_hide_numeric_claim(self) -> None:
+        report = audit_response("Kesinlikle yıllık %20 olur, ancak gerçek oran bilinmiyor.")
+        self.assertEqual(len(report.claims), 2)
+        self.assertEqual(report.claims[0].claim_type, "factual_claim")
+        self.assertEqual(report.claims[0].grounding_status, "unverified")
+        self.assertEqual(report.claims[1].claim_type, "uncertainty")
+        self.assertIn("unverified_claims", {issue.code for issue in report.issues})
+        comma_report = audit_response("Yıllık %20 olur, gerçek oran bilinmiyor.")
+        self.assertEqual(comma_report.claims[0].claim_type, "factual_claim")
+        self.assertEqual(comma_report.claims[0].grounding_status, "unverified")
+        colon_report = audit_response("Oran belirsiz: kesinlikle %20 artacak.")
+        self.assertEqual(colon_report.claims[-1].claim_type, "factual_claim")
+        self.assertTrue(colon_report.claims[-1].unhedged_certainty)
+        self.assertEqual(colon_report.claims[-1].grounding_status, "unverified")
+
+    def test_11_negative_fact_verdicts_never_become_support(self) -> None:
+        self.assertEqual(self.neuro_bridge._map_fact_verdict("DOĞRULANMADI"), "unverified")
+        self.assertEqual(self.neuro_bridge._map_fact_verdict("DOĞRU DEĞİL"), "contradicted")
+        self.assertEqual(self.neuro_bridge._map_fact_verdict("DOĞRULANDI"), "supported")
+
+    def test_12_audit_storage_failure_does_not_discard_paid_answer(self) -> None:
+        sid = "faz15-store-failure"
+        tok = "tok-store-failure-123"
+        self._start_session(sid, tok, purpose="compare")
+        self.engine.record_fact_check(
+            "Kira getirisi yıllık %4 civarındadır.",
+            "doğrulandı",
+            "https://example.org/kira",
+            session_id=sid,
+        )
+        expected = "Kira getirisi yıllık %4 civarındadır. Ev almak ile kirada kalmak arasında karşılaştırma yaparken avantaj ve dezavantajlar bütçe belirsizliğine bağlıdır."
+        _MOCK_STATE.reset([{"content": expected}])
+        with patch.object(self.engine, "record_response_audit_run", side_effect=sqlite3.OperationalError("database is locked")):
+            res = self.client.post("/api/chat", json={
+                "base_url": self.base_url, "api_key": "test-key", "model": "mock-model-v1",
+                "seat": "A", "cognitive_character_id": "ilber", "cognitive_session_id": sid,
+                "owner_token": tok, "messages": [{"role": "user", "content": "Ev mi kira mı?"}],
+            })
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["content"], expected)
+        self.assertEqual(data["audit"]["audit_error_code"], "audit_storage_failed")
+        self.assertFalse(data["audit"]["audit_persisted"])
+        self.assertEqual(len(_MOCK_STATE.calls), 1)
+
+    def test_13_json_stream_compatibility_path_runs_audit(self) -> None:
+        sid = "faz15-json-stream"
+        tok = "tok-json-stream-123"
+        self._start_session(sid, tok, purpose="compare")
+        self.engine.record_fact_check(
+            "Kira getirisi yıllık %4 civarındadır.",
+            "doğrulandı",
+            "https://example.org/kira",
+            session_id=sid,
+        )
+        content = "Kira getirisi yıllık %4 civarındadır. Ev almak ile kirada kalmak arasında karşılaştırma yaparken avantaj ve dezavantajlar bütçe belirsizliğine bağlıdır."
+        _MOCK_STATE.reset([{"content": content}])
+        res = self.client.post("/api/chat/stream", json={
+            "base_url": self.base_url, "api_key": "test-key", "model": "mock-model-v1",
+            "seat": "A", "cognitive_character_id": "ilber", "cognitive_session_id": sid,
+            "owner_token": tok, "user_input_evidence": ["Ev mi kira mı?"],
+            "messages": [{"role": "user", "content": "Ev mi kira mı?"}],
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('"audit"', res.text)
+        self.assertIn("[DONE]", res.text)
+        audits = self.client.get(f"/api/session/{sid}/audits", headers={"X-Owner-Token": tok}).json()["audits"]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(audits[0]["revisions"][0]["model"], "mock-model-v1")
+
+    def test_14_stream_keeps_alive_during_audit(self) -> None:
+        sid = "faz15-heartbeat"
+        tok = "tok-heartbeat-123"
+        self._start_session(sid, tok)
+        _MOCK_STATE.reset([{"content": "Başlangıç yanıtı."}])
+
+        async def slow_audit(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            return {
+                "final_content": "Başlangıç yanıtı.", "status": "passed_initial",
+                "repair_attempted": False, "repair_attempts_used": 0, "repair_succeeded": False,
+                "initial_quality": 0.8, "final_quality": 0.8,
+                "has_unverified_claims": False, "comparison": None,
+                "versions": [], "audit_id": "aud-slow", "audit_persisted": True,
+            }
+
+        with patch.object(self.app_mod, "_AUDIT_SSE_HEARTBEAT_SECONDS", 0.01):
+            with patch.object(self.app_mod, "_run_live_audit_and_repair", side_effect=slow_audit):
+                res = self.client.post("/api/chat/stream", json={
+                    "base_url": self.base_url, "api_key": "test-key", "model": "mock-model-v1",
+                    "seat": "A", "cognitive_character_id": "ilber", "cognitive_session_id": sid,
+                    "owner_token": tok, "messages": [{"role": "user", "content": "Kısa soru"}],
+                })
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('"heartbeat": true', res.text)
+        self.assertIn('"audit"', res.text)
+        self.assertIn("[DONE]", res.text)
+
+    def test_15_sse_stream_keeps_alive_during_audit(self) -> None:
+        sid = "faz15-sse-heartbeat"
+        tok = "tok-sse-heartbeat-123"
+        self._start_session(sid, tok)
+        _MOCK_STATE.reset([{"content": "Akış yanıtı.", "sse": True}])
+
+        async def slow_audit(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            return {
+                "final_content": "Akış yanıtı.", "status": "passed_initial",
+                "repair_attempted": False, "repair_attempts_used": 0, "repair_succeeded": False,
+                "initial_quality": 0.8, "final_quality": 0.8,
+                "has_unverified_claims": False, "comparison": None,
+                "versions": [], "audit_id": "aud-sse", "audit_persisted": True,
+            }
+
+        with patch.object(self.app_mod, "_AUDIT_SSE_HEARTBEAT_SECONDS", 0.01):
+            with patch.object(self.app_mod, "_run_live_audit_and_repair", side_effect=slow_audit):
+                res = self.client.post("/api/chat/stream", json={
+                    "base_url": self.base_url, "api_key": "test-key", "model": "mock-model-v1",
+                    "seat": "A", "cognitive_character_id": "ilber", "cognitive_session_id": sid,
+                    "owner_token": tok, "messages": [{"role": "user", "content": "Kısa soru"}],
+                })
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('"heartbeat": true', res.text)
+        self.assertIn('"audit"', res.text)
+        self.assertIn("[DONE]", res.text)
+
+    def test_16_untrusted_forwarded_headers_cannot_rotate_ip_quota(self) -> None:
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": "/api/tts",
+            "raw_path": b"/api/tts", "query_string": b"",
+            "headers": [(b"x-forwarded-for", b"203.0.113.99"), (b"cf-connecting-ip", b"198.51.100.77")],
+            "client": ("192.0.2.10", 12345), "server": ("test", 80),
+        }
+        request = Request(scope)
+        self.assertEqual(self.app_mod._client_ip(request), "192.0.2.10")
+
+    def test_17_tts_rate_map_has_a_hard_entry_bound(self) -> None:
+        self.app_mod._tts_rate_hits.clear()
+        self.app_mod._tts_global_hits.clear()
+        with patch.object(self.app_mod, "_TTS_MAX_TRACKED_IPS", 2):
+            responses = []
+            for peer in ("192.0.2.1", "192.0.2.2", "192.0.2.3"):
+                scope = {
+                    "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                    "method": "POST", "scheme": "http", "path": "/api/tts",
+                    "raw_path": b"/api/tts", "query_string": b"", "headers": [],
+                    "client": (peer, 12345), "server": ("test", 80),
+                }
+                responses.append(self.app_mod._check_tts_rate_limit(Request(scope), "a"))
+        self.assertIsNone(responses[0])
+        self.assertIsNone(responses[1])
+        self.assertEqual(responses[2].status_code, 429)
+        self.assertLessEqual(len(self.app_mod._tts_rate_hits), 2)
+        self.app_mod._tts_rate_hits.clear()
+        self.app_mod._tts_global_hits.clear()
+
+    def test_18_numeric_and_negated_stance_comparisons_are_subject_scoped(self) -> None:
+        prior_multi = PriorTurn(
+            turn_index=1,
+            speaker="A",
+            text="Seçenek Alpha maliyeti 20 liradır ve seçenek Beta maliyeti 30 liradır.",
+        )
+        consistent = audit_response("Seçenek Alpha maliyeti 20 liradır.", prior_turns=[prior_multi])
+        self.assertNotIn("numeric_conflict", {item.kind for item in consistent.contradictions})
+
+        prior_single = PriorTurn(turn_index=1, speaker="A", text="Seçenek Alpha maliyeti 30 liradır.")
+        numeric_conflict = audit_response("Seçenek Alpha maliyeti 20 liradır.", prior_turns=[prior_single])
+        self.assertIn("numeric_conflict", {item.kind for item in numeric_conflict.contradictions})
+
+        prior_stance = PriorTurn(turn_index=1, speaker="A", text="Bu yatırım mantıklı.")
+        negative_stance = audit_response("Bu yatırım mantıklı değil.", prior_turns=[prior_stance])
+        self.assertIn("stance_conflict", {item.kind for item in negative_stance.contradictions})
+
+    def test_19_evidence_with_opposite_polarity_does_not_support_claim(self) -> None:
+        evidence = EvidenceRecord(
+            evidence_id="suitable-1",
+            claim_text="Bu seçenek uygun.",
+            verdict="supported",
+            source="Resmî değerlendirme",
+            source_type="external_fact_check",
+        )
+        report = audit_response("Bu seçenek uygun değil.", evidence=[evidence])
+        self.assertEqual(report.claims[0].grounding_status, "contradicted")
+        self.assertIn("unverified_claims", {issue.code for issue in report.issues})
 
 
 if __name__ == "__main__":

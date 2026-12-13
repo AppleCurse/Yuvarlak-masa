@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import json
+import unicodedata
 from collections import OrderedDict
 import threading
 from contextlib import closing
@@ -477,11 +478,26 @@ def evaluate_backtest(character_id: str | None = None, limit: int = 50) -> Dict[
 
 
 def _map_fact_verdict(verdict: str) -> str:
-    v = (verdict or "").strip().lower()
-    if any(k in v for k in ("doğrulandı", "dogrulandi", "supported", "true", "verified", "doğru")):
-        return "supported"
-    if any(k in v for k in ("çürütüldü", "curutuldu", "contradicted", "false", "refuted", "yanlış")):
+    raw = unicodedata.normalize("NFKD", (verdict or "").casefold())
+    normalized = "".join(ch for ch in raw if not unicodedata.combining(ch)).replace("ı", "i")
+    v = " ".join(re.findall(r"[a-z0-9]+", normalized))
+    # Negative/inconclusive labels must be checked before positive labels.
+    contradicted = (
+        "curutuldu", "contradicted", "refuted", "false", "yanlis",
+        "dogru degil", "not true", "not correct",
+    )
+    if any(term in v for term in contradicted):
         return "contradicted"
+    unverified = (
+        "dogrulanmadi", "dogrulanamadi", "unverified", "not verified",
+        "not confirmed", "not supported", "inconclusive", "belirsiz",
+        "kanit yok", "kanitlanmadi", "unsupported", "unknown",
+    )
+    if any(term in v for term in unverified):
+        return "unverified"
+    supported = ("dogrulandi", "supported", "verified", "kanitlandi", "confirmed")
+    if any(term in v for term in supported) or v in {"dogru", "true", "yes"}:
+        return "supported"
     return "unverified"
 
 
@@ -643,6 +659,7 @@ async def run_autonomous_audit_and_repair(
     initial_content: str,
     *,
     messages: List[Dict[str, Any]] = (),
+    user_input_evidence: List[str] = (),
     seat: str = "",
     character_id: str = "",
     context_key: str | None = None,
@@ -669,7 +686,7 @@ async def run_autonomous_audit_and_repair(
     else:
         ext_evidence, prior_turns, session_purpose, progress = [], [], None, None
 
-    user_evidence = extract_user_input_evidence(messages)
+    user_evidence = extract_user_input_evidence(user_input_evidence)
     all_evidence = tuple(ext_evidence) + tuple(user_evidence)
     effective_purpose = purpose if purpose is not None else session_purpose
 
@@ -716,10 +733,16 @@ async def run_autonomous_audit_and_repair(
             versions=tuple(versions),
             has_unverified_claims=has_unverified,
         ).to_dict()
+        result["audit_persisted"] = False
         if persist and sid and engine.session_exists(sid):
-            result["audit_id"] = engine.record_response_audit_run(
-                sid, seat, character_id, context_key, result,
-            )
+            try:
+                result["audit_id"] = engine.record_response_audit_run(
+                    sid, seat, character_id, context_key, result,
+                )
+                result["audit_persisted"] = True
+            except Exception:
+                result["audit_id"] = None
+                result["audit_storage_error"] = True
         return result
 
     best_idx = 0
@@ -800,11 +823,17 @@ async def run_autonomous_audit_and_repair(
         versions=tuple(versions),
         has_unverified_claims=has_unverified,
     ).to_dict()
+    result["audit_persisted"] = False
 
     if persist and sid and engine.session_exists(sid):
-        result["audit_id"] = engine.record_response_audit_run(
-            sid, seat, character_id, context_key, result,
-        )
+        try:
+            result["audit_id"] = engine.record_response_audit_run(
+                sid, seat, character_id, context_key, result,
+            )
+            result["audit_persisted"] = True
+        except Exception:
+            result["audit_id"] = None
+            result["audit_storage_error"] = True
     return result
 
 

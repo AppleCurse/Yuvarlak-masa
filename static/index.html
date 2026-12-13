@@ -1329,7 +1329,7 @@
       const hardCapTimer = setTimeout(() => {
         timedOut = true;
         try { controller.abort(); } catch (_) {}
-      }, Math.max(timeoutMs + 20000, 45000));
+      }, Math.max(timeoutMs + 120000, 150000));
       let idleTimer = setTimeout(() => {
         timedOut = true;
         try { controller.abort(); } catch (_) {}
@@ -1348,8 +1348,14 @@
         use_pool: true,
         allow_provider_fallback: false,
         messages,
+        user_input_evidence: [
+          state.activeQuestion,
+          state.questionContext,
+          ...state.transcript.filter(t => t && (t.seat === "OP" || t.role === "operator")).map(t => t.content || "")
+        ].filter(Boolean).slice(-24),
         cognitive_character_id: characterId || "",
         cognitive_session_id: state.sessionId || "",
+        owner_token: archiveOn() ? ensureOwnerToken() : "",
         temperature,
         max_tokens: maxTokens
       };
@@ -1404,6 +1410,13 @@
               throw e;
             }
             if (obj.meta && onMeta) onMeta(obj.meta);
+            if (obj.heartbeat || obj.audit_status) {
+              firstChunkSeen = true;
+              bumpIdleTimer();
+            }
+            if (obj.audit && obj.audit.audit_error_code) {
+              showToast("Yanıt geldi; denetim kaydı geçici olarak saklanamadı.");
+            }
             if (obj.delta) {
               firstChunkSeen = true;
               bumpIdleTimer();

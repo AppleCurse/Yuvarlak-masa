@@ -1,6 +1,6 @@
 # Faz 16 — Sağlayıcı doğruluğu, güvenli BYOK ve sesli masa
 
-**Tarih:** 2026-12-12
+**Tarih:** 2026-12-13
 
 ## Amaç
 
@@ -28,12 +28,22 @@
    - API ayarlı değilse arayüz Türkçe tarayıcı sesine döner. Konuşma metninin TTS sağlayıcısına gönderileceği açıkça belirtilir.
    - TTS için istek/süre ve karakter sınırları vardır (`KONSUL_TTS_RATE_LIMIT_PER_MIN`, `KONSUL_TTS_MAX_CHARS_PER_MIN`, `KONSUL_TTS_GLOBAL_MAX_CHARS_PER_MIN`). Sayaçlar işlem-içidir; çok çalışanlı dağıtımda çalışan başına ayrı limit uygulanır.
 
+4. **Son güvenlik ve hata düzeltmeleri**
+   - Sahiplik anahtarı olmadan başka bir arşivli oturumun sohbetine istek atılması engellendi.
+   - Denetim, bütün istem mesajlarından değil arayüzün ayrı gönderdiği kullanıcı metinlerinden kanıt alıyor; konuşmacıların alıntıları kullanıcı kanıtı sayılmıyor.
+   - Olumsuz/doğrulanmamış kaynak sonuçları “destekli” sayılmıyor; ters anlamlı kanıt iddiayı destekleyemiyor.
+   - Belirsizlik cümlesindeki ayrı sayısal iddialar denetimden kaçmıyor; IP başlıkları yalnızca güvenilen vekillerden kabul ediliyor, TTS sayaçlarının kayıt sayısı sınırlandırılıyor.
+   - Sayısal çelişki yalnızca tekil değerler kıyaslanabildiğinde raporlanıyor; olumsuz tavır kalıpları ayrı sınıflandırılıyor.
+   - JSON döndüren akış sağlayıcılarında da denetim çalışıyor; uzun denetimde akış canlı tutuluyor.
+   - Denetim kaydı veritabanına yazılamazsa cevap kaybolmuyor; denetim kaydının yazılamadığı açıkça bildiriliyor. Denetim ve revizyon kayıtları tek işlemde yazılıyor.
+
 ## Doğrulama
 
 - `python -m py_compile app.py engine.py neuro_bridge.py`: başarılı.
 - Ana sayfa jsdom: **91/91**.
-- E2E BYOK, kapalı kasa, POST ping, SSRF, sağlayıcı kimliği ve mock TTS: **22/22**.
-- `bash tests/run_all.sh`: **TÜMÜ YEŞİL**.
+- Faz15 hedefli testleri (sahiplik, kullanıcı kanıtı, sağlayıcı yedeği, veritabanı hatası, JSON/SSE akışı, IP sınırı ve kanıt kutbu): **19/19**.
+- Faz16 E2E (BYOK, kapalı kasa, POST ping, SSRF, sağlayıcı kimliği ve mock TTS): **22/22**.
+- `bash tests/run_all.sh`: **TÜMÜ YEŞİL**. Windows sonunda bazı eski testler geçici SQLite dosyalarını silerken zararsız `PermissionError` uyarısı yazıyor; test süreci başarıyla bitiyor.
 - Bu doğrulamada gerçek dış LLM veya gerçek TTS sağlayıcısına istek gönderilmedi.
 
 ## Operasyon notları / açık işler

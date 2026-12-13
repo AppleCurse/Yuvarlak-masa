@@ -57,6 +57,7 @@ _STOPWORDS = frozenset({
 })
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_CLAUSE_SPLIT_RE = re.compile(r"\s+\b(?:ancak|ama|fakat|oysa|bununla birlikte|however|but)\b\s+", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"(?:%\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:%|tl|usd|eur|bin|milyon|ay|yıl|gün|saat)?)", re.IGNORECASE)
 _UNCERTAINTY_RE = re.compile(
     r"\b(bilinmiyor|belirsiz|belirsizli[ğg][a-zçğıöşü]*|kesin değil|emin değil|kanıt yok|doğrulanmadı|eksik bilgi|varsayım|tahmin|uncertain|unknown|unverified|not enough)\b",
@@ -79,13 +80,25 @@ _COMPLETION_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 _POSITIVE_STANCE_RE = re.compile(
-    r"\b(uygun(?!\s+değil)|mantıklı|karlı|yapılmalı|öneririm|seçilmeli|doğru|avantajlı|recommended|viable)\b",
+    r"\b(uygun(?:dur)?|mantıklı(?:dır)?|karlı(?:dır)?|yapılmalı|öneririm|seçilmeli|"
+    r"doğru(?:dur)?|avantajlı(?:dır)?|recommended|viable)\b"
+    r"(?!\s+(?:değil|degil|değildir|sayılmaz|not))",
     re.IGNORECASE,
 )
 _NEGATIVE_STANCE_RE = re.compile(
-    r"\b(uygun değil|mantıksız|zararlı|yapılmamalı|kaçınılmalı|yanlış|riskli|not recommended|avoid)\b",
+    r"\b(?:uygun|mantıklı|karlı|doğru|avantajlı)\s+(?:değil|degil|değildir|sayılmaz)\b|"
+    r"\b(?:mantıksız|zararlı|yapılmamalı|önermem|seçilmemeli|kaçınılmalı|yanlış|riskli|"
+    r"not\s+(?:recommended|sensible|suitable|profitable|viable)|avoid)\b",
     re.IGNORECASE,
 )
+
+
+def _stance_polarity(text: str) -> int:
+    if _NEGATIVE_STANCE_RE.search(text or ""):
+        return -1
+    if _POSITIVE_STANCE_RE.search(text or ""):
+        return 1
+    return 0
 
 
 def _tokenize(text: str) -> set[str]:
@@ -278,30 +291,38 @@ def decompose_claims(response_text: str) -> tuple[ClaimItem, ...]:
     if not raw:
         return ()
 
-    parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(raw) if p.strip()]
+    sentences = [p.strip() for p in _SENTENCE_SPLIT_RE.split(raw) if p.strip()]
     claims: list[ClaimItem] = []
-    for idx, part in enumerate(parts, start=1):
-        if len(part) < 4:
-            continue
-        if _UNCERTAINTY_RE.search(part):
-            ctype = "uncertainty"
-        elif _RECOMMENDATION_RE.search(part):
-            ctype = "recommendation"
-        elif _ASSUMPTION_RE.search(part):
-            ctype = "assumption"
-        else:
-            ctype = "factual_claim"
+    for sentence in sentences:
+        # Keep opposing/uncertainty clauses separate so a caveat cannot hide an
+        # unsupported numeric assertion earlier in the same sentence.
+        parts = [p.strip(" ,;:") for p in _CLAUSE_SPLIT_RE.split(sentence) if p.strip(" ,;:")]
+        if len(parts) == 1 and _UNCERTAINTY_RE.search(sentence) and _NUMBER_RE.search(sentence):
+            # Commas, semicolons, and colons can separate a factual assertion
+            # from its caveat; avoid splitting decimal numbers such as 4,5%.
+            parts = [p.strip(" ,;:") for p in re.split(r"(?<!\d)[:,;]\s+(?!\d)", sentence) if p.strip(" ,;:")]
+        for part in parts:
+            if len(part) < 4:
+                continue
+            if _UNCERTAINTY_RE.search(part):
+                ctype = "uncertainty"
+            elif _RECOMMENDATION_RE.search(part):
+                ctype = "recommendation"
+            elif _ASSUMPTION_RE.search(part):
+                ctype = "assumption"
+            else:
+                ctype = "factual_claim"
 
-        unhedged = bool(_UNHEDGED_CERTAINTY_RE.search(part)) and ctype != "uncertainty"
-        claims.append(
-            ClaimItem(
-                claim_id=f"c{idx}",
-                text=part,
-                claim_type=ctype,
-                grounding_status="acknowledged_uncertainty" if ctype == "uncertainty" else "unverified",
-                unhedged_certainty=unhedged,
+            unhedged = bool(_UNHEDGED_CERTAINTY_RE.search(part)) and ctype != "uncertainty"
+            claims.append(
+                ClaimItem(
+                    claim_id=f"c{len(claims) + 1}",
+                    text=part,
+                    claim_type=ctype,
+                    grounding_status="acknowledged_uncertainty" if ctype == "uncertainty" else "unverified",
+                    unhedged_certainty=unhedged,
+                )
             )
-        )
     return tuple(claims)
 
 
@@ -338,8 +359,14 @@ def link_claims_to_evidence(
             if ev.source_type not in matched_source_types:
                 matched_source_types.append(ev.source_type)
             ev_nums = _extract_numbers(ev.claim_text)
+            claim_polarity = _stance_polarity(claim.text)
+            evidence_polarity = _stance_polarity(ev.claim_text)
             if claim_nums and ev_nums and set(claim_nums) != set(ev_nums):
                 contradicted = True
+            elif claim_polarity and evidence_polarity and claim_polarity != evidence_polarity:
+                # A source backing the opposite stance cannot ground this claim.
+                if ev.verdict == "supported":
+                    contradicted = True
             elif ev.verdict == "contradicted":
                 contradicted = True
             elif ev.verdict == "supported":
@@ -390,7 +417,10 @@ def detect_contradictions(
                 continue
 
             t_nums = _extract_numbers(turn.text)
-            if c_nums and t_nums and set(c_nums) != set(t_nums):
+            # A whole prior turn may discuss several options/numbers. Only compare
+            # a numeric pair when each side has one value; otherwise the subject
+            # cannot be aligned safely and a false contradiction is worse than omission.
+            if len(c_nums) == 1 and len(t_nums) == 1 and c_nums[0] != t_nums[0]:
                 findings.append(
                     ContradictionFinding(
                         claim_id=claim.claim_id,
@@ -722,14 +752,20 @@ class AutonomousAuditResult:
         }
 
 
-def extract_user_input_evidence(messages: Sequence[Mapping[str, Any]]) -> tuple[EvidenceRecord, ...]:
-    """Extract explicit user-provided statements as user_input evidence (distinct from external_fact_check)."""
+def extract_user_input_evidence(user_inputs: Sequence[str]) -> tuple[EvidenceRecord, ...]:
+    """Extract only explicitly supplied user-authored text, never model prompts.
+
+    Callers pass a separate list of direct topic, clarification, or intervention
+    strings. Message arrays are intentionally not accepted here.
+    """
     records: list[EvidenceRecord] = []
     idx = 0
-    for msg in messages:
-        if msg.get("role") != "user":
+    for item in user_inputs:
+        if not isinstance(item, str):
             continue
-        raw = str(msg.get("content") or "").strip()
+        raw = item.strip()
+        if not raw:
+            continue
         if not raw:
             continue
         for part in _SENTENCE_SPLIT_RE.split(raw):

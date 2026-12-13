@@ -97,7 +97,7 @@ Her koltuğun sağlayıcısını **Ayarlar → Koltuklara API Anahtarı Bağla �
 
 ---
 
-## ✅ Testler (2026-12-12 doğrulaması)
+## ✅ Testler (2026-12-13 doğrulaması)
 
 ```bash
 bash tests/run_all.sh
@@ -106,7 +106,7 @@ bash tests/run_all.sh
 | Paket | Kapsam | Sonuç |
 |---|---|---|
 | Ana sayfa jsdom | demo, canlı sıra, arşiv gizliliği, özel koltuklar ve aynı sağlayıcıyla başlatma engeli | **91/91** |
-| Faz 14 / Faz 15 | yanıt denetimi, sınırlı onarım ve canlı entegrasyon | **6/6 + 6/6** |
+| Faz15 denetim ve onarım | sahiplik, açık kullanıcı kanıtı, sağlayıcı yedeği, saklama hatası, akış ve TTS/IP güvenlik sınırları | **19/19** |
 | E2E güvenlik + BYOK | eski kasa uçları 410, POST ping, URL anahtar reddi, SSRF, provider/model kimliği, mock TTS ve TTS kotası | **22/22** |
 | Diğer regresyonlar | Faz 12, nörodinamik, arşiv sahipliği, Faz 4–7 ve hız sınırı | **Yeşil** |
 | Tam paket | `tests/run_all.sh` | **✅ TÜMÜ YEŞİL** |
