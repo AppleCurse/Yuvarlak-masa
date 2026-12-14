@@ -1858,16 +1858,16 @@ body.inner-off .inner-note{display:none}
           <button class="ghostbtn" id="wizDemo">DEMOLA DEVAM ET</button>
           <button class="ghostbtn" id="wizAdv">GELİŞMİŞ: UÇ &amp; ANAHTAR AYARI</button>
         </div>
-        <!-- v1.4 BYOK: ücretsiz anahtar al → yapıştır → kaydet -->
-        <div class="t" style="margin:12px 0 4px">HIZLI KURULUM: ÜCRETSİZ ANAHTARINIZI GETİRİN</div>
-        <div class="mono" style="font-size:10.5px;color:var(--dim);line-height:1.6">Herkes kendi anahtarıyla gelir — anahtarınız yalnız bu sunucunun kâsasında durur. Sağlayıcıyı seçin, anahtarı alıp aşağıya yapıştırın:</div>
+        <!-- BYOK: sağlayıcı sayfasına git → anahtarı yapıştır → bağlantıyı doğrula -->
+        <div class="t" style="margin:12px 0 4px">HIZLI KURULUM: SAĞLAYICI ANAHTARINI BAĞLAYIN</div>
+        <div class="mono" style="font-size:10.5px;color:var(--dim);line-height:1.6">Sağlayıcının resmi anahtar sayfasına gidin, anahtarı alın ve aşağıya yapıştırın. Ücretsiz erişim koşulları sağlayıcıya göre değişir.</div>
         <div class="provchips" id="wizProvs"></div>
         <div id="wizKeyRow" style="display:none;gap:8px;flex-wrap:wrap">
           <input type="password" id="wizKey" placeholder="API anahtarını buraya yapıştırın (sk-… / gsk-…)" style="flex:1;min-width:200px" />
           <button class="btn primary" id="wizKeySave">KAYDET VE TEST ET</button>
         </div>
         <div class="mono" id="wizKeyMsg" style="font-size:10.5px;margin-top:6px;line-height:1.6"></div>
-        <div class="trustnote" style="margin-top:10px"><b>Not:</b> “uç” demek modelin çalıştığı adrestir. Bilgisayarınızdaki ücretsiz seçenek (Pollinations) varsayılan olarak hazırdır; kendi anahtarınız varsa sandalye ayarlarından girersiniz.</div>
+        <div class="trustnote" style="margin-top:10px"><b>Not:</b> “uç” model API adresidir. Sağlayıcı anahtarınız bu tarayıcıda saklanır; model çağrısında uygulama sunucusundan seçtiğiniz sağlayıcıya iletilir. Ücretsiz havuz tek sağlayıcıdır ve çoklu sağlayıcı çeşitliliği sağlamaz.</div>
       </div>
       <!-- Adım 3: konu + sandalye -->
       <div class="wizpane" id="wizPane3" style="display:none">
@@ -1985,9 +1985,9 @@ body.inner-off .inner-note{display:none}
               <option value="lmstudio">LM Studio — 127.0.0.1:1234</option>
               <option value="openai">OpenAI (Bulut)</option>
               <option value="deepseek">DeepSeek (Bulut)</option>
-              <option value="groq">Groq (Bulut · ücretsiz katman)</option>
-              <option value="openrouter">OpenRouter (ücretsiz modeller var)</option>
-              <option value="gemini">Google Gemini (ücretsiz anahtar)</option>
+              <option value="groq">Groq (Bulut)</option>
+              <option value="openrouter">OpenRouter (model erişimi değişebilir)</option>
+              <option value="gemini">Google Gemini</option>
               <option value="pollinations">Pollinations (Ücretsiz Doğrudan)</option>
             </select>
           </div>
@@ -2013,9 +2013,9 @@ body.inner-off .inner-note{display:none}
             <label>API Key</label>
             <input type="password" id="fKey" placeholder="sk-… (boş bırakılabilir)" />
             <div id="keyVaultNote" style="margin-top:4px;font-family:'IBM Plex Mono';font-size:9px;color:var(--faint);letter-spacing:.03em;line-height:1.5">
-              Anahtar tarayıcıda saklanmaz — doldurulursa <b style="color:var(--text)">sunucu kâsasına</b> yazılır ve koltuk anahtarıyla çözülür.
+              Anahtar bu tarayıcıda saklanır ve model isteğinde uygulama sunucusundan sağlayıcıya iletilir; uygulama sunucusunda kalıcı saklanmaz.
             </div>
-            <button class="ghostbtn" id="mKeyDel" style="display:none;margin-top:5px;font-size:9.5px;padding:3px 8px;border-color:rgba(248,81,73,.4);color:var(--red)">🗑 Sunucu kâsasından sil</button>
+            <button class="ghostbtn" id="mKeyDel" style="display:none;margin-top:5px;font-size:9.5px;padding:3px 8px;border-color:rgba(248,81,73,.4);color:var(--red)">🗑 Bu tarayıcıdan sil</button>
           </div>
         </div>
 
@@ -2074,9 +2074,9 @@ const PRESETS = {
   "openai":      { url: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI", keys: "https://platform.openai.com/api-keys", note: "Ücretli — bakiye gerekir." },
   "deepseek":    { url: "https://api.deepseek.com/v1", model: "deepseek-chat", label: "DeepSeek", keys: "https://platform.deepseek.com/api_keys", note: "Uygun fiyatlı bulut." },
   "groq":        { url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", label: "Groq", keys: "https://console.groq.com/keys", note: "Ücretsiz katman var — hızlı, günlük limitli." },
-  "openrouter":  { url: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free", label: "OpenRouter", keys: "https://openrouter.ai/keys", note: "Ücretsiz modeller için adı :free ile bitenleri seçin." },
-  "gemini":      { url: "https://generativelanguage.googleapis.com/v1beta/openai/", model: "gemini-2.0-flash", label: "Google Gemini", keys: "https://aistudio.google.com/apikey", note: "AI Studio'dan ücretsiz anahtar alınır." },
-  "pollinations":{ url: "https://text.pollinations.ai/openai", model: "openai", label: "Pollinations", keys: "", note: "Anahtar gerekmez — paylaşımlı ücretsiz uç, yoğun saatte yavaşlayabilir." },
+  "openrouter":  { url: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free", label: "OpenRouter", keys: "https://openrouter.ai/keys", note: "Model ve ücretsiz erişim koşulları sağlayıcıda değişebilir." },
+  "gemini":      { url: "https://generativelanguage.googleapis.com/v1beta/openai/", model: "gemini-2.0-flash", label: "Google Gemini", keys: "https://aistudio.google.com/apikey", note: "AI Studio anahtar sayfası; erişim koşulları sağlayıcıya bağlıdır." },
+  "pollinations":{ url: "https://text.pollinations.ai/openai", model: "openai", label: "Pollinations", keys: "", note: "Anahtar gerektirmeyen paylaşımlı uç; tek başına model çeşitliliği sağlamaz." },
 };
 
 /* ── Karakter Sistem İstemini Derleme Motoru ── */
@@ -2288,7 +2288,7 @@ function loadSeats(){
       const parsed = JSON.parse(raw4);
       const merged = JSON.parse(JSON.stringify(DEFAULT_SEATS));
       mergeInto(parsed, merged);
-      return stripLegacyKeys(merged);
+      return merged;
     }
     // v3'ten göç: eski H (hakem) → K; H artık normal koltuk (Mandela)
     const raw3 = localStorage.getItem("konsul_seats_v3");
@@ -2302,8 +2302,7 @@ function loadSeats(){
       }
       const merged = JSON.parse(JSON.stringify(DEFAULT_SEATS));
       mergeInto(migrated, merged);
-      // Faz 6 (S2): göç sırasında anahtarlar kâsaya taşınmak üzere soyulur, v4'e ham halde yazılmaz
-      stripLegacyKeys(merged);
+      // Anahtarlar bu eski arayüzde yalnızca kullanıcının tarayıcısında tutulur.
       try{ localStorage.setItem("konsul_seats_v4", JSON.stringify(merged)); }catch(e){}
       return merged;
     }
@@ -2312,45 +2311,10 @@ function loadSeats(){
 }
 function saveSeats(){
   try{
-    // Faz 6 (S2): apiKey asla kalıcı olarak YAZILMAZ — anahtar sunucu kâsasındadır
-    const clean = JSON.parse(JSON.stringify(state.seats));
-    Object.values(clean).forEach(s=>{ delete s.apiKey; });
-    localStorage.setItem("konsul_seats_v4", JSON.stringify(clean));
+    // BYOK anahtarları bu klasik istemcide yerel depoda tutulur; istek anında
+    // HTTPS üzerinden uygulama proxy'sine ve oradan seçilen sağlayıcıya gider.
+    localStorage.setItem("konsul_seats_v4", JSON.stringify(state.seats));
   }catch(e){}
-}
-// Faz 6 (S2) göç: eski localStorage'da düz metin anahtar varsa açılışta kâsaya taşınır
-window._legacyCreds = {};
-function stripLegacyKeys(merged){
-  Object.keys(merged).forEach(k=>{
-    if(merged[k] && merged[k].apiKey){
-      window._legacyCreds[k] = merged[k].apiKey;
-      delete merged[k].apiKey;
-    }
-  });
-  return merged;
-}
-async function migrateLegacyCreds(){
-  if(!state.backend) return; // backend henüz doğrulanmadı — sonraki denemeye bırak (legacy dokunulmaz kalır)
-  const legacy = window._legacyCreds || {};
-  const seats = Object.keys(legacy);
-  if(!seats.length) return;
-  window._legacyCreds = {};
-  let n = 0;
-  for(const k of seats){
-    try{
-      const s = state.seats[k] || {};
-      const r = await fetch("/api/credentials", {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({ seat:k, base_url: s.baseUrl || "", api_key: legacy[k], model: s.model || "" })
-      });
-      const d = await r.json();
-      if(d.ok){ state.seats[k].keyHint = d.key_hint || ""; n++; }
-    }catch(e){}
-  }
-  if(n){
-    saveSeats();
-    toast(n + " API anahtarı sunucu kâsasına taşındı — tarayıcıdaki eski düz metin kopyası silindi");
-  }
 }
 function loadSeatCount(){
   try{
@@ -2501,6 +2465,7 @@ function demoStream(seat, messages, hooks){
 }
 
 /* ═══════════════════════ API İSTEMCİSİ ═══════════════════════ */
+const resolvedSeatMeta = {};
 /* v1.3: demo YALNIZ kullanıcı açıkça DEMO'yu seçtiyse çalışır. Sunucu yoksa
    sessizce örnek metin üretilmez — dürüst hata döner (sahte başarı yok). */
 async function streamChat(seat, messages, hooks){
@@ -2511,8 +2476,8 @@ async function streamChat(seat, messages, hooks){
   try{
     const resp = await fetch("/api/chat/stream", {
       method:"POST", headers:{"Content-Type":"application/json"}, signal,
-      // Faz 6 (S2): gövdeye anahtar gitmez — koltuk anahtarı (seat) gider, anahtarı sunucu kâsası çözer
-      body: JSON.stringify({ base_url: seat.baseUrl, api_key: "", model: seat.model, seat: seat.key || "", cognitive_character_id: hooks.cognitiveCharacterId || "", cognitive_session_id: hooks.cognitiveSessionId || "", messages, temperature: 0.7 }),
+      // BYOK anahtarı yalnızca bu isteğin gövdesinde taşınır; sunucu kasasına yazılmaz.
+      body: JSON.stringify({ base_url: seat.baseUrl, api_key: seat.apiKey || "", model: seat.model, seat: seat.key || "", use_pool: !seat.apiKey, allow_provider_fallback: false, user_input_evidence: [state.council.topic, ...(state.council.msgs || []).filter(m=>m && m.kind==="op").map(m=>m.text || "")].filter(Boolean).slice(-24), cognitive_character_id: hooks.cognitiveCharacterId || "", cognitive_session_id: hooks.cognitiveSessionId || "", messages, temperature: 0.7 }),
     });
     if(!resp.ok || !resp.body){
       // v1.4: hız sınırı (429) mesajını olduğu gibi göster
@@ -2538,6 +2503,15 @@ async function streamChat(seat, messages, hooks){
         if(data === "[DONE]"){ hooks.onDone(false); return; }
         try{
           const obj = JSON.parse(data);
+          if(obj.meta){
+            resolvedSeatMeta[seat.key || ""] = {
+              provider: obj.meta.provider || "Bilinmeyen sağlayıcı",
+              model: obj.meta.model || "Bilinmeyen model",
+              fallback: Boolean(obj.meta.provider_fallback_used)
+            };
+            if(typeof renderSeatChips === "function") renderSeatChips();
+            if(hooks.onMeta) hooks.onMeta(obj.meta);
+          }
           if(obj.error){ hooks.onError(obj.error); return; }
           if(obj.replace != null){ acc = obj.replace; hooks.onDelta(acc); }
           if(obj.delta){ acc += obj.delta; hooks.onDelta(acc); }
@@ -2562,9 +2536,11 @@ function renderSeatChips(){
     if(!s) return;
     const b = document.createElement("button");
     b.className = "seatchip"; b.style.setProperty("--sc", s.hex);
-    // Faz 7: kâsa görünürlüğü — sunucu tarafında anahtarı olan koltuk 🔐 taşır (UI'da asla ham anahtar yok)
-    const vault = s.keyHint ? '<span class="vault" title="API anahtarı sunucu kâsasında ('+esc(s.keyHint)+') — sandalye modalından yönetilir">🔐</span>' : "";
-    b.innerHTML = '<span class="dot"></span><span style="min-width:0"><span class="nm">'+s.key+' · '+esc(s.charName || s.role)+'</span>'+vault+'<br><span class="md">'+esc(s.role)+'</span></span>';
+    // BYOK görünürlüğü — tarayıcıda yerel anahtarı bulunan koltuk anahtar simgesi taşır.
+    const vault = s.apiKey ? '<span class="vault" title="API anahtarı bu tarayıcıda saklanıyor">🔑</span>' : "";
+    const actual = resolvedSeatMeta[k];
+    const actualLine = actual ? '<br><span class="md">'+esc(actual.provider+' · '+actual.model+(actual.fallback ? ' · YEDEK' : ''))+'</span>' : '';
+    b.innerHTML = '<span class="dot"></span><span style="min-width:0"><span class="nm">'+s.key+' · '+esc(s.charName || s.role)+'</span>'+vault+'<br><span class="md">'+esc(s.role)+'</span>'+actualLine+'</span>';
     b.onclick = () => openSeatModal(k);
     box.appendChild(b);
   });
@@ -2582,6 +2558,10 @@ function councilMsgEl(m){
   div.id = "msg-" + m.id;
   const seat = m.seat ? state.seats[m.seat] : null;
   const color = m.kind==="op" ? "#f2f6fa" : seat.hex;
+  const actualMeta = m.seat ? resolvedSeatMeta[m.seat] : null;
+  const modelInfo = actualMeta
+    ? `${actualMeta.fallback ? "YEDEK · " : ""}${actualMeta.provider} · ${actualMeta.model}`
+    : `${(seat && seat.model) || "?"} @ ${((seat && seat.baseUrl) || "").replace("https://", "").replace("http://", "").replace("/v1", "")}`;
   div.innerHTML =
     '<div class="side">'+(m.kind==="op" ? '<span class="sigil" style="--mc:#f2f6fa">OP</span>' : sigilHtml(seat))+'</div>' +
     '<div class="bubble" style="--mc:'+color+'">' +
@@ -2589,7 +2569,7 @@ function councilMsgEl(m){
         '<span class="nm">'+(m.kind==="op" ? "OPERATÖR" : esc(seat.name+" — "+seat.role))+'</span>' +
         '<span class="rl">'+(m.kind==="op" ? "İNSAN" : "TUR "+m.round)+'</span>' +
         (m.demo ? '<span class="demobadge">DEMO</span>' : '') +
-        ((!m.demo && m.seat && seat) ? '<span class="modeltag" title="Bu sözü üreten model ve uç">'+esc((seat.model||"?")+" @ "+(seat.baseUrl||"").replace(/^https?:\/\//,"").replace(/\/v1\/?$/,""))+'</span>' : '') +
+        ((!m.demo && m.seat && seat) ? '<span class="modeltag" title="Bu sözü üreten model ve uç">'+esc(modelInfo)+'</span>' : '') +
         (m.streaming ? '<span class="live"><i></i>YAZIYOR</span>' : '') +
         '<span class="tm">'+m.time+'</span>' +
       '</div>' +
@@ -4613,9 +4593,34 @@ async function councilTurn(){
     },
   });
 }
+function validateClassicProviderDiversity(){
+  const seats = [...activeSeats(), "K"];
+  const assignments = seats.map(k=>{
+    const seat = state.seats[k] || {};
+    let provider = "unknown";
+    try{
+      const u = new URL(seat.baseUrl || "");
+      provider = (u.hostname || "unknown").toLowerCase() + (u.port ? ":" + u.port : "");
+    }catch(e){}
+    return { key:k, provider, model:String(seat.model || "").trim().toLowerCase() };
+  });
+  const valid = assignments.every(a=>a.provider !== "unknown" && a.model && a.model !== "openai")
+    && new Set(assignments.map(a=>a.provider)).size === assignments.length
+    && new Set(assignments.map(a=>a.model)).size === assignments.length;
+  return { valid, assignments };
+}
+
 $("#btnStart").onclick = ()=>{
   const topic = $("#topicInput").value.trim();
   if(!topic){ $("#topicInput").focus(); $("#topicInput").style.borderColor="var(--red)"; setTimeout(()=>$("#topicInput").style.borderColor="",900); return; }
+  if(!state.demo){
+    const diversity = validateClassicProviderDiversity();
+    if(!diversity.valid){
+      const count = new Set(diversity.assignments.map(a=>a.provider)).size;
+      toast("Gerçek çoklu sağlayıcı oturumu için aktif sandalyeler ve K hakemi ayrı sağlayıcı/model kullanmalı ("+count+"/"+diversity.assignments.length+" farklı sağlayıcı var). Ayarlar'dan her sandalyeyi ayrı bağlayın.");
+      return;
+    }
+  }
   state.council.msgs = []; state.council.modelTurns = 0; state.council.topic = topic;
   state.council.sessionId = "ses_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2,6);
   state.council.claims = []; state.council.votes = null; state.council.voting = false; state.council.verdict = "";
@@ -4966,8 +4971,8 @@ function readCurrentModalFields(){
     extra: $("#fExtra").value.trim() || "",
     voiceURI: ($("#fVoice") ? $("#fVoice").value : "") || currentSeat.voiceURI,
     baseUrl: $("#fUrl").value.trim() || currentSeat.baseUrl,
-    // Faz 6 (S2): anahtar state'te KALMAZ — sunucu kâsasında durur; UI yalnız keyHint taşır
-    apiKey: "",
+    // Anahtar modal kutusunda yeniden gösterilmez; yalnızca kullanıcının tarayıcısında tutulur.
+    apiKey: currentSeat.apiKey || "",
     model: $("#fModel").value.trim() || currentSeat.model,
     color: currentSeat.color,
     hex: currentSeat.hex,
@@ -4999,16 +5004,17 @@ function openSeatModal(k){
   updateDogmaLabel(s.dogma || 5);
   $("#fExtra").value = s.extra || "";
   
-  // Model & API Alanları (Faz 6 · S2: anahtar asla ekrana dökülmez — yalnız kâsa durumu)
+  // Model & API alanları — anahtar tarayıcıda yerel tutulur; ağ isteğinde proxy'ye iletilir.
   $("#fUrl").value = s.baseUrl || "";
   $("#fKey").value = "";
+  $("#fKey").placeholder = s.apiKey ? "Anahtar kayıtlı · değiştirmek için yenisini gir" : "API anahtarı (bu tarayıcıda saklanır)";
   $("#fModel").value = s.model || "";
   const knote = $("#keyVaultNote"), kdel = $("#mKeyDel");
-  if(s.keyHint){
-    knote.innerHTML = "🔐 Sunucu kâsasındaki anahtar kullanımda (<b style=\"color:var(--text)\">" + esc(s.keyHint) + "</b>). Boş bırakılırsa o kullanılır; yenilemek için yeni anahtarı gir.";
+  if(s.apiKey){
+    knote.textContent = "🔐 Anahtar bu tarayıcıda tutulur; model isteğinde uygulama sunucusundan seçtiğin sağlayıcıya iletilir. Sunucu anahtarı kasası kapalıdır.";
     kdel.style.display = "";
   } else {
-    knote.textContent = "Anahtar tarayıcıda saklanmaz — doldurulursa sunucu kâsasına yazılır ve koltuk anahtarıyla çözülür.";
+    knote.textContent = "Anahtarın bu tarayıcıda saklanır; istek sırasında uygulama sunucusu üzerinden sağlayıcıya gönderilir. Sunucuda kalıcı saklanmaz.";
     kdel.style.display = "none";
   }
 
@@ -5086,50 +5092,16 @@ $("#mSave").onclick = async ()=>{
   const s = state.seats[editingSeat];
   const newKey = $("#fKey").value.trim();
   const fields = readCurrentModalFields();
-  if(newKey){
-    // Faz 6 (S2): yeni anahtar → sunucu kâsasına; tarayıcıda iz kalmaz
-    $("#mSave").disabled = true;
-    try{
-      const r = await fetch("/api/credentials", {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({
-          seat: editingSeat,
-          base_url: $("#fUrl").value.trim() || s.baseUrl || "",
-          api_key: newKey,
-          model: $("#fModel").value.trim() || s.model || ""
-        })
-      });
-      const d = await r.json();
-      if(!d.ok){ toast("Kasa yazımı başarısız: " + (d.error || "bilinmeyen hata")); $("#mSave").disabled = false; return; }
-      s.keyHint = d.key_hint || "";
-    }catch(e){
-      toast("Kasa servisine ulaşılamadı: " + e.message);
-      $("#mSave").disabled = false;
-      return;
-    }
-    $("#mSave").disabled = false;
-  }
+  if(newKey) fields.apiKey = newKey;
   Object.assign(s, fields);
   s.system = $("#fSystem").value.trim() || compileSystemPrompt(s);
-  // v1.4 BYOK: aynı uç + anahtarı tüm sandalyelere uygula
   const applyAll = $("#fKeyAll") && $("#fKeyAll").checked;
   if(applyAll){
-    const au = $("#fUrl").value.trim() || s.baseUrl || "";
-    const am = $("#fModel").value.trim() || s.model || "";
     const targets = activeSeats().concat(["K"]).filter(k=>k !== editingSeat && state.seats[k]);
     for(const k of targets){
-      state.seats[k].baseUrl = au;
-      state.seats[k].model = am;
-      if(newKey){
-        try{
-          const rr = await fetch("/api/credentials", {
-            method:"POST", headers:{"Content-Type":"application/json"},
-            body: JSON.stringify({ seat: k, base_url: au, api_key: newKey, model: am })
-          });
-          const dd = await rr.json();
-          if(dd.ok) state.seats[k].keyHint = dd.key_hint || "";
-        }catch(e){}
-      }
+      state.seats[k].baseUrl = s.baseUrl;
+      state.seats[k].model = s.model;
+      if(newKey) state.seats[k].apiKey = newKey;
     }
   }
   saveSeats();
@@ -5137,25 +5109,19 @@ $("#mSave").onclick = async ()=>{
   renderSpeakers();
   buildJuryCols();
   $("#fKey").value = "";
-  toast("Sandalye " + editingSeat + " kaydedildi" + (newKey ? " · anahtar sunucu kâsasına taşındı, tarayıcıdan silindi" : "") + (applyAll ? " · tüm sandalyelere uygulandı" : ""));
+  toast("Sandalye " + editingSeat + " ayarları bu tarayıcıya kaydedildi" + (newKey ? " · anahtar bu tarayıcıda saklanır" : "") + (applyAll ? " · seçili tüm sandalyelere uygulandı" : ""));
   $("#seatModal").classList.remove("on");
 };
-$("#mKeyDel").onclick = async ()=>{
+$("#mKeyDel").onclick = ()=>{
   if(!editingSeat) return;
   const s = state.seats[editingSeat];
-  try{
-    const r = await fetch("/api/credentials/" + encodeURIComponent(editingSeat), { method:"DELETE" });
-    const d = await r.json();
-    if(d.ok && d.deleted){
-      s.keyHint = ""; saveSeats();
-      $("#mKeyDel").style.display = "none";
-      $("#keyVaultNote").textContent = "Anahtar tarayıcıda saklanmaz — doldurulursa sunucu kâsasına yazılır ve koltuk anahtarıyla çözülür.";
-      renderSeatChips();
-      toast("Kâsadaki anahtar silindi (Sandalye " + editingSeat + ")");
-    } else {
-      toast("Silme başarısız: " + (d.error || "kâsada bu koltuğun anahtarı yok"));
-    }
-  }catch(e){ toast("Kasa servisine ulaşılamadı: " + e.message); }
+  s.apiKey = "";
+  saveSeats();
+  $("#fKey").value = "";
+  $("#mKeyDel").style.display = "none";
+  $("#keyVaultNote").textContent = "Bu koltuğun tarayıcıda saklanan anahtarı silindi.";
+  renderSeatChips();
+  toast("Sandalye " + editingSeat + " anahtarı bu tarayıcıdan silindi");
 };
 $("#mTest").onclick = async ()=>{
   $("#mTestTxt").textContent = "Test ediliyor…"; $("#mLed").className = "led demo";
@@ -5163,9 +5129,12 @@ $("#mTest").onclick = async ()=>{
   if(state.demo){ setTimeout(()=>{ $("#mLed").className="led demo"; $("#mTestTxt").textContent="DEMO modu: gerçek çağrı yapılmaz, test edilemez"; },600); return; }
   if(!state.backend){ $("#mLed").className="led err"; $("#mTestTxt").textContent="SUNUCU YOK — test edilemez (önce app.py)"; return; }
   try{
-    // v1.4 BYOK: kutuda anahtar varsa onunla test et (anahtar isteyen uçlar için şart)
-    const tk = $("#fKey").value.trim();
-    const r = await fetch("/api/ping?url=" + encodeURIComponent($("#fUrl").value.trim()) + (tk ? "&key=" + encodeURIComponent(tk) : ""));
+    // Anahtarı URL'ye koyma; istek gövdesinde ilet.
+    const tk = $("#fKey").value.trim() || (state.seats[editingSeat] && state.seats[editingSeat].apiKey) || "";
+    const r = await fetch("/api/ping", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ url:$("#fUrl").value.trim(), key:tk })
+    });
     const j = await r.json();
     if(j.ok){ $("#mLed").className="led live"; $("#mTestTxt").textContent = "ERİŞİLDİ · " + j.models.length + " model görünüyor" + (j.models.length? " ("+j.models.slice(0,2).join(", ")+(j.models.length>2?"…":"")+")" : ""); }
     else { $("#mLed").className="led err"; $("#mTestTxt").textContent = j.error; }
@@ -5788,10 +5757,10 @@ const GLOSSARY = [
   { k:"iç ses", d:"Her sözün ardından aynı modelin ürettiği 1–2 cümlelik gizli monolog. Masadakiler duymaz; yalnız siz okursunuz. Bir kurgu katmanıdır." },
   { k:"masa ısısı", d:"Hakemin her turda tahmin ettiği tartışma sıcaklığı (0–100). Bir ölçüm değil, model tahminidir." },
   { k:"iddia defteri", d:"Doğrulanması istenen iddiaların ve web araştırması sonuçlarının toplandığı defter. Kaynak yoksa hüküm “doğrulanmadı” olur." },
-  { k:"kâsa (vault)", d:"API anahtarlarının sunucuda tutulduğu tablo. Anahtarlar tarayıcıda saklanmaz; arayüze yalnız son 4 hanenin ipucu gösterilir." },
+  { k:"BYOK anahtarı", d:"Anahtar bu tarayıcıda yerel depoda tutulur; model isteği sırasında uygulama sunucusundan seçilen sağlayıcıya iletilir. Uygulama sunucusunda kalıcı saklanmaz. Tarayıcı depolaması şifreli bir parola kasası değildir." },
   { k:"demo modu", d:"Gerçek model kullanmadan arayüzü örnek metinlerle deneme kipi. Arşive hiçbir şey yazılmaz; yanıtlar gerçeği yansıtmaz." },
   { k:"yaşayan hafıza", d:"Karakterlerin eski oturumlardan damıtılmış kısa anıları. Yeni oturumda “geçen oturumda…” diye hatırlamalarını sağlar." },
-  { k:"API anahtarı", d:"Model sağlayıcısının size verdiği parola benzeri kod. Herkes kendi anahtarını getirir; sandalye ayarlarındaki ANAHTAR AL bağlantısı sizi sağlayıcının anahtar sayfasına götürür. Anahtar tarayıcıda durmaz, sunucu kâsasına yazılır." },
+  { k:"API anahtarı", d:"Model sağlayıcısının verdiği gizli erişim kodu. Sağlayıcının anahtar sayfasına gidip oluşturabilirsiniz. Anahtar bu tarayıcıda tutulur ve model isteğinde uygulama sunucusu üzerinden sağlayıcıya iletilir; URL'ye eklenmez." },
   { k:"hız sınırı", d:"Dakikada yapılabilecek en fazla model çağrısı (varsayılan 60). Aşılırsa sunucu 429 döndürür ve kısa süre beklemeniz istenir; ücretsiz uçların kilitlenmesini önler." },
 ];
 function renderGlossary(){
@@ -5863,7 +5832,7 @@ $("#wizSkip").onclick = ()=>{ closeWizard(true); toast("Rehber kapatıldı — B
 $("#wizTest").onclick = ()=>wizRefreshHealth();
 $("#wizDemo").onclick = ()=>{ if(!state.demo) $("#demoToggle").click(); wizRefreshHealth(); wizShow(3); };
 $("#wizAdv").onclick = ()=>{ closeWizard(false); openSeatModal(activeSeats()[0] || "A"); };
-/* v1.4 BYOK: rehberden ücretsiz anahtar kurulumu */
+/* BYOK: rehberden sağlayıcı anahtarını bağlama */
 let wizProv = "";
 function buildWizProvs(){
   const box = $("#wizProvs");
@@ -5897,32 +5866,27 @@ $("#wizKeySave").onclick = async ()=>{
   const key = $("#wizKey").value.trim();
   if(!key){ msg.textContent = "Anahtar kutusu boş — sağlayıcı sayfasından aldığınız anahtarı yapıştırın."; return; }
   if(!state.backend){ msg.textContent = "SUNUCU YOK — önce app.py çalıştırılmalı."; return; }
-  msg.textContent = "Kaydediliyor ve test ediliyor…";
+  msg.textContent = "Bağlantı test ediliyor…";
   let okN = 0;
-  for(const k of activeSeats().concat(["K"])){
-    if(!state.seats[k]) continue;
-    try{
-      const r = await fetch("/api/credentials", {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({ seat:k, base_url:p.url, api_key:key, model:p.model })
-      });
-      const d = await r.json();
-      if(d.ok){ state.seats[k].baseUrl = p.url; state.seats[k].model = p.model; state.seats[k].keyHint = d.key_hint || ""; okN++; }
-    }catch(e){}
-  }
-  $("#wizKey").value = "";
-  if(!okN){ msg.textContent = "Kasa yazımı başarısız — sunucu yanıt vermedi."; return; }
-  saveSeats(); renderSeatChips();
   try{
-    const r = await fetch("/api/ping?url=" + encodeURIComponent(p.url) + "&key=" + encodeURIComponent(key));
+    const r = await fetch("/api/ping", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ url:p.url, key })
+    });
     const j = await r.json();
-    if(j.ok){
-      msg.innerHTML = "✓ Anahtar <b>"+okN+" sandalyeye</b> kaydedildi, uç erişildi ("+j.models.length+" model). <b>İLERİ →</b> ile konuya geçin.";
-      applyStatus();
-    } else {
-      msg.textContent = "Anahtar kaydedildi ama uç yanıtı: " + (j.error || "bilinmiyor");
+    if(!j.ok){ msg.textContent = "Bağlantı başarısız: " + (j.error || "anahtarı kontrol edin"); return; }
+    for(const k of activeSeats().concat(["K"])){
+      if(!state.seats[k]) continue;
+      state.seats[k].baseUrl = p.url;
+      state.seats[k].apiKey = key;
+      state.seats[k].model = p.model;
+      okN++;
     }
-  }catch(e){ msg.textContent = "Anahtar kaydedildi; test edilemedi: " + e.message; }
+    $("#wizKey").value = "";
+    saveSeats(); renderSeatChips();
+    msg.innerHTML = "✓ Sağlayıcı bağlantısı test edildi; anahtar <b>"+okN+" sandalyede bu tarayıcıda</b> saklandı ("+j.models.length+" model). Uygulama sunucusu üzerinden sağlayıcıya iletilecek. <b>İLERİ →</b> ile konuya geçin.";
+    applyStatus();
+  }catch(e){ msg.textContent = "Bağlantı test edilemedi: " + e.message; }
 };
 $("#wizStart").onclick = ()=>{
   const t = $("#wizTopic").value.trim();
@@ -5951,9 +5915,7 @@ updatePullMeta();
 loadSpeechLimit();
 checkBackend();
 loadCharacters();
-// Faz 6 (S2): eski localStorage anahtarlarının kâsaya göçü — health kontrolünün (≤2.5 sn) ardından iki deneme
-setTimeout(migrateLegacyCreds, 800);
-setTimeout(migrateLegacyCreds, 3500);
+// Eski sunucu-kasa göçü kaldırıldı; eski tarayıcı anahtarları yerelde tutulur ve yeni isteklerde kullanılır.
 // v1.3: ilk kullanımda rehber kendiliğinden açılır (?welcome=1 ile her zaman)
 (function(){
   let first = false;

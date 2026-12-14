@@ -18,10 +18,10 @@
         iç servisleri ya da bulut metadata uçlarını hedefleyemez (SSRF kilidi).
       • Genişletme:  KONSUL_LOCAL_PORTS="11434,1234,20128,8080"
       • Acil durum:  KONSUL_ALLOW_ALL_LOCAL=1  (yalnızca tam güvenilir ağlar)
-      • S2 (Faz 6): API anahtarları tarayıcıda localStorage'da KALMAZ —
-        koltuk anahtarları sunucu tarafı kâsada (api_credentials tablosu);
-        istekler koltuk anahtarıyla (seat) çözülür. GET /api/credentials
-        yalnızca maskelenmiş ipucu (…son4) döndürür.
+      • BYOK anahtarları tarayıcıda tutulur ve istek gövdesinde proxy'ye iletilir;
+        eski sunucu-kasa API'si devre dışıdır. Eski SQLite satırları kendiliğinden silinmez.
+      • Sağlayıcı testi POST gövdesi kullanır; anahtarlar URL parametresine konmaz.
+      • TTS isteğe bağlıdır; KONSUL_TTS_API_KEY tanımlı değilse istemci tarayıcı sesine döner.
 
   Uyumlu uçlar (Evrensel OpenAI standardı):
       • 9Router   → http://127.0.0.1:20128/v1
@@ -33,6 +33,7 @@
 
 import asyncio
 import ipaddress
+import time
 import json
 import os
 import re
@@ -59,11 +60,20 @@ import neuro_bridge
 
 # ── Sabitler ────────────────────────────────────────────────────────────
 HOST = os.environ.get("KONSUL_HOST", "127.0.0.1")
+_TRUSTED_PROXY_NETWORKS = []
+for _proxy_cidr in os.environ.get("KONSUL_TRUSTED_PROXIES", "").split(","):
+    if _proxy_cidr.strip():
+        try:
+            _TRUSTED_PROXY_NETWORKS.append(ipaddress.ip_network(_proxy_cidr.strip(), strict=False))
+        except ValueError:
+            pass
+
 # Deploy (Senaryo A): KONSUL_PORT > standart PORT (PaaS) > 8888
 PORT = int(os.environ.get("KONSUL_PORT") or os.environ.get("PORT") or "8888")
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 CLIENT_TIMEOUT = httpx.Timeout(28.0, connect=8.0, read=25.0, write=10.0)
+_AUDIT_SSE_HEARTBEAT_SECONDS = 8.0
 
 # SSRF kilidi: yerel hedeflere yalnızca bu portlarda izin (OpenAI-uyumlu yerel uçlar)
 _LOCAL_PORTS = {
@@ -80,8 +90,30 @@ try:
     _RATE_LIMIT_PER_MIN = max(0, int(os.environ.get("KONSUL_RATE_LIMIT_PER_MIN", "60")))
 except ValueError:
     _RATE_LIMIT_PER_MIN = 60
+try:
+    _AUDIT_RATE_LIMIT_PER_MIN = max(1, int(os.environ.get("KONSUL_AUDIT_RATE_LIMIT_PER_MIN", "10")))
+except ValueError:
+    _AUDIT_RATE_LIMIT_PER_MIN = 10
+_AUDIT_MAX_TEXT_CHARS = 12000
+_AUDIT_MAX_BODY_BYTES = 65536
 _RATE_WINDOW_S = 60.0
+_MAX_TRACKED_RATE_IPS = 8192
 _rate_hits: dict[str, list[float]] = {}
+try:
+    _TTS_RATE_LIMIT_PER_MIN = max(1, int(os.environ.get("KONSUL_TTS_RATE_LIMIT_PER_MIN", "8")))
+except ValueError:
+    _TTS_RATE_LIMIT_PER_MIN = 8
+try:
+    _TTS_MAX_CHARS_PER_MIN = max(600, int(os.environ.get("KONSUL_TTS_MAX_CHARS_PER_MIN", "5000")))
+except ValueError:
+    _TTS_MAX_CHARS_PER_MIN = 5000
+_TTS_MAX_TRACKED_IPS = 4096
+_tts_rate_hits: dict[str, list[tuple[float, int]]] = {}
+try:
+    _TTS_GLOBAL_MAX_CHARS_PER_MIN = max(1000, int(os.environ.get("KONSUL_TTS_GLOBAL_MAX_CHARS_PER_MIN", "20000")))
+except ValueError:
+    _TTS_GLOBAL_MAX_CHARS_PER_MIN = 20000
+_tts_global_hits: list[tuple[float, int]] = []
 
 try:
     FREE_TRIAL_DAILY_SESSIONS = max(1, int(os.environ.get("FREE_TRIAL_DAILY_SESSIONS", "2")))
@@ -100,38 +132,116 @@ _TR_MONTHS = [
 ]
 
 
+def _ip_is_trusted_proxy(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return any(address in network for network in _TRUSTED_PROXY_NETWORKS)
+
+
+def _parse_forwarded_ip(value: str):
+    candidate = (value or "").strip()
+    if candidate.startswith("[") and "]" in candidate:
+        candidate = candidate[1:candidate.index("]")]
+    try:
+        return ipaddress.ip_address(candidate)
+    except ValueError:
+        return None
+
+
 def _client_ip(request: Request) -> str:
-    cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
-    if cf_ip:
-        return cf_ip[:64]
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    if fwd:
-        return fwd[:64]
-    return request.client.host if request.client else "unknown"
+    """Trust forwarding headers only when the immediate peer is a configured proxy."""
+    peer = request.client.host if request.client else "unknown"
+    peer_ip = _parse_forwarded_ip(peer)
+    if peer_ip is None or not _ip_is_trusted_proxy(peer_ip):
+        return str(peer)[:64]
+
+    cf_ip = _parse_forwarded_ip(request.headers.get("cf-connecting-ip", ""))
+    if cf_ip is not None:
+        return str(cf_ip)
+
+    forwarded = request.headers.get("x-forwarded-for", "")
+    chain = [ip for item in forwarded.split(",") if (ip := _parse_forwarded_ip(item)) is not None]
+    # Walk right-to-left through trusted proxies; the first untrusted hop is the client.
+    for candidate in reversed(chain):
+        if not _ip_is_trusted_proxy(candidate):
+            return str(candidate)
+    return str(peer_ip)
 
 
-def _check_rate_limit(request: Request):
+def _check_rate_limit(request: Request, limit_override: int | None = None):
     """Sınır aşıldıysa 429 JSONResponse, yoksa None döner."""
-    if _RATE_LIMIT_PER_MIN <= 0:
+    if limit_override is None:
+        effective_limit = _RATE_LIMIT_PER_MIN
+    elif _RATE_LIMIT_PER_MIN <= 0:
+        effective_limit = max(1, int(limit_override))
+    else:
+        effective_limit = min(_RATE_LIMIT_PER_MIN, max(1, int(limit_override)))
+    if effective_limit <= 0:
         return None
     import time as _time
     ip = _client_ip(request)
     now = _time.monotonic()
+    cutoff = now - _RATE_WINDOW_S
     hits = _rate_hits.get(ip)
     if hits is None:
+        if len(_rate_hits) >= _MAX_TRACKED_RATE_IPS:
+            for old_ip, old_hits in list(_rate_hits.items()):
+                while old_hits and old_hits[0] <= cutoff:
+                    old_hits.pop(0)
+                if not old_hits:
+                    _rate_hits.pop(old_ip, None)
+        if len(_rate_hits) >= _MAX_TRACKED_RATE_IPS:
+            return JSONResponse({"ok": False, "error": "Hız sınırı tablosu dolu; biraz sonra tekrar deneyin."}, status_code=429, headers={"Retry-After": "60"})
         hits = _rate_hits[ip] = []
-    cutoff = now - _RATE_WINDOW_S
     while hits and hits[0] <= cutoff:
         hits.pop(0)
-    if len(hits) >= _RATE_LIMIT_PER_MIN:
+    if len(hits) >= effective_limit:
         retry_after = max(1, int(hits[0] + _RATE_WINDOW_S - now) + 1)
         return JSONResponse(
-            {"ok": False, "error": f"Hız sınırı aşıldı — dakikada en fazla {_RATE_LIMIT_PER_MIN} model çağrısı. {retry_after} sn sonra tekrar deneyin.",
+            {"ok": False, "error": f"Hız sınırı aşıldı — dakikada en fazla {effective_limit} çağrı. {retry_after} sn sonra tekrar deneyin.",
              "retry_after": retry_after},
             status_code=429,
             headers={"Retry-After": str(retry_after)},
         )
     hits.append(now)
+    return None
+
+
+def _check_tts_rate_limit(request: Request, text: str):
+    """Bound TTS request count and characters per IP in a rolling minute."""
+    ip = _client_ip(request)
+    now = time.monotonic()
+    cutoff = now - _RATE_WINDOW_S
+    hits = _tts_rate_hits.get(ip)
+    if hits is None:
+        if len(_tts_rate_hits) >= _TTS_MAX_TRACKED_IPS:
+            for old_ip, old_hits in list(_tts_rate_hits.items()):
+                while old_hits and old_hits[0][0] <= cutoff:
+                    old_hits.pop(0)
+                if not old_hits:
+                    _tts_rate_hits.pop(old_ip, None)
+        if len(_tts_rate_hits) >= _TTS_MAX_TRACKED_IPS:
+            return JSONResponse(
+                {"ok": False, "error": "Ses üretim servisi geçici olarak yoğun; biraz bekleyip tekrar deneyin.", "error_code": "tts_rate_limit"},
+                status_code=429,
+                headers={"Retry-After": "60"},
+            )
+        hits = _tts_rate_hits[ip] = []
+    while hits and hits[0][0] <= cutoff:
+        hits.pop(0)
+    while _tts_global_hits and _tts_global_hits[0][0] <= cutoff:
+        _tts_global_hits.pop(0)
+    chars = sum(item[1] for item in hits)
+    global_chars = sum(item[1] for item in _tts_global_hits)
+    if (len(hits) >= _TTS_RATE_LIMIT_PER_MIN
+            or chars + len(text) > _TTS_MAX_CHARS_PER_MIN
+            or global_chars + len(text) > _TTS_GLOBAL_MAX_CHARS_PER_MIN):
+        retry_after = max(1, int(hits[0][0] + _RATE_WINDOW_S - now) + 1) if hits else 60
+        return JSONResponse(
+            {"ok": False, "error": "Ses üretim kotası doldu; biraz bekleyip tekrar deneyin.", "error_code": "tts_rate_limit"},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    hits.append((now, len(text)))
+    _tts_global_hits.append((now, len(text)))
     return None
 
 
@@ -141,7 +251,7 @@ _HTTP: httpx.AsyncClient | None = None
 
 def _get_http() -> httpx.AsyncClient:
     global _HTTP
-    if _HTTP is None:
+    if _HTTP is None or _HTTP.is_closed:
         _HTTP = httpx.AsyncClient(timeout=CLIENT_TIMEOUT)
     return _HTTP
 
@@ -153,6 +263,7 @@ async def lifespan(_app: FastAPI):
     global _HTTP
     if _HTTP is not None:
         await _HTTP.aclose()
+        _HTTP = None
         _HTTP = None
 
 
@@ -189,14 +300,14 @@ def _auth_headers(api_key: str) -> dict:
 def _friendly_error(exc: Exception, is_pool: bool = False) -> str:
     if isinstance(exc, httpx.ConnectError):
         if is_pool:
-            return "Ücretsiz deneme havuzuna şu an bağlanılamadı. Tekrar deneyebilir veya kendi ücretsiz API anahtarını bağlayabilirsin."
+            return "Paylaşımlı deneme havuzuna şu an bağlanılamadı. Tekrar dene veya her koltuğa ayrı sağlayıcı/model anahtarı bağla."
         return "Yapay zeka sunucusuna bağlanılamadı. Bağlantını veya seçili sağlayıcıyı kontrol et."
     if isinstance(exc, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.TimeoutException, asyncio.TimeoutError)):
         if is_pool:
-            return "Ücretsiz deneme havuzu yanıt süresini aştı. Birkaç saniye sonra tekrar dene ya da sağ üstten 10 saniyede kendi ücretsiz API anahtarını (Groq / Gemini / OpenRouter) bağla."
+            return "Paylaşımlı deneme havuzu zaman aşımına uğradı. Tekrar dene veya her koltuğa ayrı sağlayıcı/model bağla; ücretsiz erişim koşulları sağlayıcıya bağlıdır."
         return "Model yanıtı zaman aşımına uğradı (25 sn). Lütfen tekrar dene."
     if is_pool:
-        return "Ücretsiz deneme havuzunda geçici bir bağlantı sorunu oluştu. Tekrar deneyebilir veya kendi ücretsiz API anahtarını bağlayabilirsin."
+        return "Paylaşımlı deneme havuzunda geçici bir bağlantı sorunu oluştu. Tekrar dene veya sağlayıcı bağlantılarını kontrol et."
     return "Yapay zeka sunucusuyla geçici bir bağlantı sorunu oluştu. Lütfen tekrar dene."
 
 
@@ -211,13 +322,12 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
     if status_code in (429, 402) or "rate_limited" in low or "free_limit" in low or "still running" in low:
         if is_pool:
             return (
-                "Ücretsiz deneme havuzu şu an bekleme/yoğunluk sınırında (ortak havuz arka arkaya hızlı istekleri kısıtlıyor). "
-                "Sağ üstteki 'Ücretsiz API Bağla' düğmesinden 10 saniyede kendi ücretsiz Groq, Google Gemini veya OpenRouter anahtarını bağlayarak 4 uzmanı kesintisiz konuşturabilirsin.",
+                "Paylaşımlı deneme havuzu şu an yoğun. Tekrar deneyebilir veya her tartışmacı koltuğunu ayrı sağlayıcı/model ile yapılandırabilirsin; ücretsiz erişim koşulları sağlayıcıya göre değişir.",
                 "pool_rate_limit",
             )
         if status_code == 402:
             return (
-                "Bağlı API hesabının ücretsiz kullanım kotası dolmuş görünüyor. Sağlayıcı ayarlarından başka bir ücretsiz servis seçebilirsin.",
+                "Bağlı API hesabının kotası dolmuş görünüyor. Sağlayıcı panelindeki kotayı kontrol et veya başka bir sağlayıcı/model bağla.",
                 "quota_exceeded",
             )
         return (
@@ -226,7 +336,7 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
         )
     if status_code in (401, 403):
         return (
-            "API anahtarı geçersiz veya yetkisiz görünüyor. Sağ üstteki 'Ücretsiz API Bağla' ekranından anahtarını kontrol et.",
+            "API anahtarı geçersiz veya yetkisiz görünüyor. Sağlayıcı ayarlarından anahtarı kontrol et.",
             "auth_error",
         )
     if status_code == 404:
@@ -236,7 +346,7 @@ def _clean_upstream_error(status_code: int, raw_detail: str = "", is_pool: bool 
         )
     if is_pool:
         return (
-            "Ücretsiz deneme havuzu şu an geçici olarak yanıt veremedi. Tekrar deneyebilir ya da kendi ücretsiz API anahtarını bağlayabilirsin.",
+            "Paylaşımlı deneme havuzu şu an yanıt vermedi. Tekrar deneyebilir veya her koltuğa ayrı sağlayıcı/model bağlayabilirsin.",
             "pool_unavailable",
         )
     return (
@@ -288,22 +398,21 @@ def _validate_base_url(url: str) -> str | None:
     return None
 
 
-# ── v2.0: 5 Ücretsiz Sağlayıcı Havuzu + Çoklu Sağlayıcı Kataloğu ────────
-# Ziyaretçiye geliştirici detayı göstermeden her koltuğa farklı bir yapay zeka
-# sağlayıcısı atar. Railway ortam değişkenleri (GROQ_API_KEY, GEMINI_API_KEY,
-# OPENROUTER_API_KEY, NVIDIA_API_KEY, MISTRAL_API_KEY, ARENA_API_KEY) tanımlıysa
-# sunucu tarafında güvenle kullanılır (tarayıcıya ASLA sızmaz).
+# ── OpenAI-compatible sağlayıcı kataloğu ve koltuk tercihleri ────────────
+# Ortam anahtarı tanımlı sağlayıcıları koltuk tercihlerine göre eşler. Eksik
+# anahtarlar farklı koltuklarda aynı hazır havuza düşebilir; arayüz oturumdan
+# önce gerçek provider/model kimliklerini doğrular. Ortam anahtarları tarayıcıya dönmez.
 PROVIDER_CATALOG = [
     {
         "id": "groq",
         "name": "Groq",
-        "badge": "Ücretsiz · Çok Hızlı",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://api.groq.com/openai/v1",
         "env_key": "GROQ_API_KEY",
         "key_url": "https://console.groq.com/keys",
-        "note": "Kredi kartı istemez. Çok hızlı Qwen ve GPT-OSS modelleri sunar.",
+        "note": "Sağlayıcıdaki kullanılabilir modeller, kota ve kayıt koşulları değişebilir.",
         "default_model": "qwen/qwen3.8-27b",
         "models": [
             "qwen/qwen3.8-27b",
@@ -314,13 +423,13 @@ PROVIDER_CATALOG = [
     {
         "id": "gemini",
         "name": "Google Gemini",
-        "badge": "Ücretsiz · Güçlü Türkçe",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "env_key": "GEMINI_API_KEY",
         "key_url": "https://aistudio.google.com/apikey",
-        "note": "Google hesabıyla 10 saniyede ücretsiz anahtar alınır. Türkçesi çok güçlüdür.",
+        "note": "Anahtar ve ücretsiz kota koşulları sağlayıcı hesabına göre değişebilir.",
         "default_model": "gemini-2.5-flash",
         "models": [
             "gemini-2.5-flash",
@@ -331,13 +440,13 @@ PROVIDER_CATALOG = [
     {
         "id": "openrouter",
         "name": "OpenRouter",
-        "badge": "Ücretsiz + Çoklu Model",
-        "free": True,
+        "badge": "Model erişimi değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": True,
         "base_url": "https://openrouter.ai/api/v1",
         "env_key": "OPENROUTER_API_KEY",
         "key_url": "https://openrouter.ai/keys",
-        "note": "Tek anahtarla onlarca ücretsiz (:free) ve farklı marka modele erişim.",
+        "note": "Model yönlendiricisi; erişim ve ücretsiz model koşulları zamanla değişir. Model üreticisi olarak ayrıca gösterilir.",
         "default_model": "meta-llama/llama-3.3-70b-instruct:free",
         "models": [
             "meta-llama/llama-3.3-70b-instruct:free",
@@ -350,13 +459,13 @@ PROVIDER_CATALOG = [
     {
         "id": "nvidia",
         "name": "NVIDIA NIM",
-        "badge": "Ücretsiz · Açık Modeller",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": True,
         "base_url": "https://integrate.api.nvidia.com/v1",
         "env_key": "NVIDIA_API_KEY",
         "key_url": "https://build.nvidia.com/explore/discover",
-        "note": "NVIDIA geliştirici hesabıyla ücretsiz. Nemotron, DeepSeek, Qwen ve Llama sunar.",
+        "note": "Model listesi ve kota koşulları sağlayıcı hesabına göre değişebilir.",
         "default_model": "meta/llama-3.3-70b-instruct",
         "models": [
             "meta/llama-3.3-70b-instruct",
@@ -366,15 +475,28 @@ PROVIDER_CATALOG = [
         ],
     },
     {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": False,
+        "multi_model": False,
+        "base_url": "https://api.deepseek.com/v1",
+        "env_key": "DEEPSEEK_API_KEY",
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "note": "Model, erişim ve kota koşullarını sağlayıcı panelinden doğrula.",
+        "default_model": "deepseek-chat",
+        "models": ["deepseek-chat"],
+    },
+    {
         "id": "mistral",
         "name": "Mistral AI",
-        "badge": "Ücretsiz · Avrupa Ekolü",
-        "free": True,
+        "badge": "Erişim koşulları değişebilir",
+        "free_tier_may_be_available": True,
         "multi_model": False,
         "base_url": "https://api.mistral.ai/v1",
         "env_key": "MISTRAL_API_KEY",
         "key_url": "https://console.mistral.ai/api-keys",
-        "note": "Ücretsiz deneme katmanı. Farklı üslubuyla masaya denge katar.",
+        "note": "Model listesi, deneme erişimi ve kota koşulları sağlayıcıda değişebilir.",
         "default_model": "mistral-small-latest",
         "models": [
             "mistral-small-latest",
@@ -386,12 +508,12 @@ PROVIDER_CATALOG = [
         "id": "arena",
         "name": "Arena API",
         "badge": "Çoklu Model · 20 Model",
-        "free": False,
+        "free_tier_may_be_available": False,
         "multi_model": True,
         "base_url": "https://api.arena.ai/v1",
         "env_key": "ARENA_API_KEY",
         "key_url": "https://platform.arena.ai/dashboard/keys",
-        "note": "Tek anahtarla Claude, GPT, Gemini, Grok, Qwen ve MiniMax modellerine erişim.",
+        "note": "Model yönlendiricisi; API sağlayıcısı ile model üreticisini ayrı değerlendir ve gerçek model kimliğini doğrula.",
         "default_model": "claude-haiku-5-5",
         "models": [
             "claude-haiku-5-5",
@@ -412,8 +534,8 @@ _SEAT_DEFAULT_PROVIDER = {
     "C": "openrouter",
     "D": "nvidia",
     "K": "mistral",
-    "E": "arena",
-    "F": "groq",
+    "E": "deepseek",
+    "F": "arena",
     "G": "gemini",
     "H": "openrouter",
 }
@@ -426,14 +548,34 @@ def _strip_think_tags(text: str) -> str:
 
 def _provider_label_for_url(base_url: str) -> str:
     low = (base_url or "").lower()
+    host = (urlparse(base_url).hostname or "").lower()
     for p in PROVIDER_CATALOG:
-        if p["id"] in low or urlparse(p["base_url"]).hostname in low:
+        provider_host = (urlparse(p["base_url"]).hostname or "").lower()
+        if p["id"] in low or (provider_host and provider_host == host):
             return p["name"]
     if "pollinations.ai" in low:
-        return "Hazır Ücretsiz Havuz"
-    if "127.0.0.1" in low or "localhost" in low:
+        return "Pollinations (tek sağlayıcı havuzu)"
+    if host in ("127.0.0.1", "localhost", "::1"):
         return "Yerel Model"
     return "Özel Sağlayıcı"
+
+
+def _provider_id_for_url(base_url: str) -> str:
+    parsed = urlparse(base_url or "")
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    for p in PROVIDER_CATALOG:
+        provider_host = (urlparse(p["base_url"]).hostname or "").lower()
+        if provider_host and provider_host == host:
+            return p["id"]
+    if host.endswith("pollinations.ai"):
+        return "pollinations"
+    if host:
+        return "custom:" + host + (f":{port}" if port else "")
+    return "unknown"
 
 
 def _configured_server_providers() -> list[dict]:
@@ -480,25 +622,16 @@ def _fallback_candidates(seat: str, primary_base: str) -> list[tuple[str, str, s
     return cands
 
 
-# ── Faz 6 (S2): koltuk bazlı kimlik çözümleme ──────────────────────────
-# Tarayıcı anahtarı localStorage'da tutmaz; çağrı yalnızca koltuk anahtarını
-# (seat) gönderir, anahtar + base_url sunucu tarafı kâsadan (api_credentials)
-# veya sunucu ortam havuzundan çözülür.
+# ── Koltuk bazlı kimlik çözümleme ───────────────────────────────────────
+# BYOK anahtarı istek gövdesinden yalnızca o çağrıda alınır; sunucu kasasına yazılmaz.
 def _resolve_endpoint(base_url: str, api_key: str, model: str, seat: str, use_pool: bool = False):
     """(base_url, api_key, model, error) döndürür.
-    use_pool=True (halka açık v2 arayüz): her ziyaretçi kendi anahtarını gövdede gönderir;
-    ortak sunucu kasası (api_credentials) paylaşılmaz. Anahtar gönderilmemişse yalnız
-    anahtarsız ücretsiz havuz (Pollinations) veya isteğe bağlı ortam havuzu kullanılır."""
+    Anahtarsız isteklerde sunucu ortam havuzu veya açıkça etiketlenmiş Pollinations
+    yedeği kullanılır. Eski SQLite kasası kasıtlı olarak okunmaz."""
     b = (base_url or "").strip()
     k = (api_key or "").strip()
     m = (model or "").strip()
     s = (seat or "").strip().upper()
-    if not use_pool and s in engine.VALID_CRED_SEATS:
-        cred = engine.get_api_credential(s)
-        if cred:
-            b = b or (cred.get("base_url") or "")
-            k = k or (cred.get("api_key") or "")
-            m = m or (cred.get("model") or "")
     if not b and use_pool and s in engine.VALID_CRED_SEATS:
         pool_pick = _server_pool_for_seat(s)
         if pool_pick:
@@ -537,6 +670,23 @@ async def _pollinations_guard(base_url: str, max_wait: float = 10.0):
             await asyncio.sleep(0.6)
         finally:
             _POLLINATIONS_LOCK.release()
+
+
+def _cognitive_context_key_for_session(session_id: str) -> str | None:
+    """Build a privacy-safe context key from curated topic labels and explicit purpose."""
+    sid = (session_id or "").strip()
+    topic = engine.get_session_topic(sid) if sid else None
+    purpose = engine.get_session_purpose(sid) if sid else None
+    topic_key = "topic:general"
+    if topic:
+        normalized = " ".join(topic.casefold().split())
+        for slug, item in TOPICS.items():
+            if normalized == " ".join(str(item.get("question", "")).casefold().split()):
+                topic_key = f"topic:{slug}"
+                break
+    if purpose:
+        return f"{topic_key}|goal:{purpose}"
+    return topic_key if topic else None
 
 
 def _prepare_cognitive_messages(messages: list[dict], seat: str, character_id: str = "", session_id: str = "") -> list[dict]:
@@ -609,13 +759,12 @@ def _check_free_trial_quota(payload: "ChatPayload", request: Request) -> tuple[s
         return None, None
     if info.get("reason") == "session_call_limit":
         return (
-            "Bu ücretsiz deneme oturumunda maksimum mesaj sınırına ulaşıldı. "
-            "Kendi ücretsiz Groq veya Google Gemini anahtarını bağlayarak kesintisiz ve sınırsız devam edebilirsin.",
+            "Bu paylaşımlı deneme oturumunun mesaj sınırına ulaşıldı. Her koltuğu ayrı sağlayıcı/model anahtarıyla yapılandır; kota ve ücret koşullarını sağlayıcıdan doğrula.",
             "daily_trial_limit",
         )
     return (
-        f"Bugünkü {FREE_TRIAL_DAILY_SESSIONS} ücretsiz tam oturum hakkını kullandın. Yarın hakkın yenilenir; "
-        "hemen devam etmek için sağ üstteki 'Ücretsiz API Bağla' düğmesinden 10 saniyede kendi ücretsiz Groq veya Google Gemini anahtarını bağlayabilirsin.",
+        f"Bugünkü {FREE_TRIAL_DAILY_SESSIONS} paylaşımlı deneme oturum hakkını kullandın. Yarın hak yenilenir; "
+        "hemen devam etmek için tartışmacı, nörodinamik ve hakem koltuklarını farklı sağlayıcı/model anahtarlarıyla yapılandır.",
         "daily_trial_limit",
     )
 
@@ -627,9 +776,13 @@ class ChatPayload(BaseModel):
     model: str = ""
     seat: str = ""
     use_pool: bool = False
+    allow_provider_fallback: bool = False
     messages: list[dict] = Field(default_factory=list)
+    user_input_evidence: list[str] = Field(default_factory=list, max_length=24)
     cognitive_character_id: str = Field(default="", max_length=200)
     cognitive_session_id: str = Field(default="", max_length=200)
+    owner_token: str = Field(default="", max_length=200)
+    auto_audit: bool = True
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(default=520, ge=0, le=2048)
 
@@ -638,14 +791,13 @@ class ChatPayload(BaseModel):
 async def providers_info(request: Request):
     """Sağlayıcı kataloğu (anahtar linkleri + sunucu hazır durumu + deneme kotası; ham anahtar ASLA dönmez)."""
     ready_ids = {p["id"] for p in _configured_server_providers()}
-    vault = engine.list_api_credentials()
     catalog = []
     for p in PROVIDER_CATALOG:
         catalog.append({
             "id": p["id"],
             "name": p["name"],
             "badge": p["badge"],
-            "free": p["free"],
+            "free_tier_may_be_available": p["free_tier_may_be_available"],
             "multi_model": p["multi_model"],
             "base_url": p["base_url"],
             "key_url": p["key_url"],
@@ -656,34 +808,26 @@ async def providers_info(request: Request):
         })
     seat_status = {}
     for seat in ("A", "B", "C", "D", "E", "F", "G", "H", "K"):
-        vc = vault.get(seat)
-        if vc and vc.get("base_url"):
+        pool_pick = _server_pool_for_seat(seat)
+        if pool_pick:
+            p_base, _, p_model, p_label = pool_pick
             seat_status[seat] = {
-                "source": "user_vault",
-                "provider_label": _provider_label_for_url(vc.get("base_url", "")),
-                "model": vc.get("model") or "otomatik",
-                "has_key": bool(vc.get("has_key")),
-                "key_hint": vc.get("key_hint") or "",
+                "source": "server_pool",
+                "provider_id": _provider_id_for_url(p_base),
+                "provider_label": p_label,
+                "model": p_model,
+                "has_key": True,
+                "key_hint": "sunucu",
             }
         else:
-            pool_pick = _server_pool_for_seat(seat)
-            if pool_pick:
-                _, _, p_model, p_label = pool_pick
-                seat_status[seat] = {
-                    "source": "server_pool",
-                    "provider_label": p_label,
-                    "model": p_model,
-                    "has_key": True,
-                    "key_hint": "sunucu",
-                }
-            else:
-                seat_status[seat] = {
-                    "source": "free_fallback",
-                    "provider_label": "Hazır Ücretsiz Havuz",
-                    "model": "otomatik",
-                    "has_key": False,
-                    "key_hint": "",
-                }
+            seat_status[seat] = {
+                "source": "free_fallback",
+                "provider_id": _provider_id_for_url(_POLLINATIONS_FALLBACK[0]),
+                "provider_label": "Pollinations (tek sağlayıcı havuzu)",
+                "model": _POLLINATIONS_FALLBACK[2],
+                "has_key": False,
+                "key_hint": "",
+            }
     trial = engine.get_free_trial_status(_client_ip(request), daily_sessions=FREE_TRIAL_DAILY_SESSIONS)
     return {
         "ok": True,
@@ -739,21 +883,24 @@ async def health():
         "ai": "upstream",
         "simulation_in_backend": False,
         "auth": "none",
-        "key_storage": "plaintext-sqlite",
+        "credential_vault": "disabled",
+        "key_storage": "browser-local; request-transit; legacy-sqlite-table-inert",
+        "legacy_plaintext_rows_may_remain": True,
+        "tts_api": "configured" if _TTS_API_KEY else "unconfigured",
         "exposed": not loopback,
         "rate_limit_per_min": _RATE_LIMIT_PER_MIN,
     }
 
 
-@app.get("/api/ping")
-async def ping(url: str, key: str = "", request: Request = None):
-    """Verilen OpenAI-uyumlu Base URL'yi test eder, model listesini döndürür.
-    v1.4: BYOK akışında anahtarla test için isteğe bağlı `key` (yalnızca test
-    isteğinde taşınır, saklanmaz)."""
-    if request is not None:
-        limited = _check_rate_limit(request)
-        if limited is not None:
-            return limited
+class ProviderPingPayload(BaseModel):
+    url: str = Field(default="", max_length=2048)
+    key: str = Field(default="", max_length=4096)
+
+
+async def _ping_provider(url: str, key: str, request: Request):
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
     err = _validate_base_url(url)
     if err:
         return {"ok": False, "error": err}
@@ -772,48 +919,297 @@ async def ping(url: str, key: str = "", request: Request = None):
         return {"ok": False, "error": _friendly_error(exc)}
 
 
+@app.post("/api/ping")
+async def ping_post(payload: ProviderPingPayload, request: Request):
+    """Test kimlik bilgisini URL yerine istek gövdesinde alır."""
+    return await _ping_provider(payload.url, payload.key, request)
+
+
+@app.get("/api/ping")
+async def ping_get(url: str, request: Request, key: str = ""):
+    """Anahtarsız eski kontrolleri koru; URL içindeki anahtarları reddet."""
+    if key:
+        return JSONResponse(
+            {"ok": False, "error": "API anahtarını URL parametresinde göndermeyin; POST gövdesi kullanın."},
+            status_code=400,
+        )
+    return await _ping_provider(url, "", request)
+
+
+class TTSPayload(BaseModel):
+    text: str = Field(min_length=1, max_length=1800)
+    seat: str = Field(default="A", max_length=4)
+
+
+_TTS_BASE_URL = os.environ.get("KONSUL_TTS_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+_TTS_API_KEY = os.environ.get("KONSUL_TTS_API_KEY", "").strip()
+_TTS_MODEL = os.environ.get("KONSUL_TTS_MODEL", "gpt-4o-mini-tts").strip()
+_TTS_VOICES = {
+    "A": "alloy", "B": "echo", "C": "fable", "D": "onyx", "E": "nova",
+    "F": "shimmer", "G": "ash", "H": "sage", "K": "coral",
+}
+try:
+    _voice_overrides = json.loads(os.environ.get("KONSUL_TTS_VOICE_MAP", "{}"))
+    if isinstance(_voice_overrides, dict):
+        for _seat, _voice in _voice_overrides.items():
+            _seat = str(_seat).strip().upper()
+            if _seat in _TTS_VOICES and isinstance(_voice, str) and _voice.strip():
+                _TTS_VOICES[_seat] = _voice.strip()[:120]
+except (TypeError, ValueError):
+    pass
+
+
+@app.post("/api/tts")
+async def synthesize_speech(payload: TTSPayload, request: Request):
+    """Optional OpenAI-compatible TTS proxy. Keys stay in server environment."""
+    if not _TTS_API_KEY:
+        return JSONResponse(
+            {"ok": False, "error": "TTS API yapılandırılmamış; tarayıcı sesi kullanılabilir.", "error_code": "tts_not_configured"},
+            status_code=503,
+        )
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
+    if not payload.text.strip():
+        return JSONResponse({"ok": False, "error": "Seslendirilecek metin boş."}, status_code=400)
+    tts_limited = _check_tts_rate_limit(request, payload.text.strip())
+    if tts_limited is not None:
+        return tts_limited
+    url_error = _validate_base_url(_TTS_BASE_URL)
+    if url_error:
+        return JSONResponse({"ok": False, "error": "TTS API adresi geçersiz."}, status_code=503)
+    seat = payload.seat.strip().upper()
+    voice = _TTS_VOICES.get(seat, _TTS_VOICES["A"])
+    try:
+        resp = await _get_http().post(
+            _TTS_BASE_URL + "/audio/speech",
+            json={"model": _TTS_MODEL, "input": payload.text.strip(), "voice": voice, "response_format": "mp3"},
+            headers={"Authorization": f"Bearer {_TTS_API_KEY}", "Accept": "audio/mpeg"},
+            timeout=httpx.Timeout(45.0, connect=8.0, read=40.0, write=10.0),
+        )
+        if resp.status_code != 200:
+            return JSONResponse(
+                {"ok": False, "error": f"TTS sağlayıcısı HTTP {resp.status_code} döndürdü.", "error_code": "tts_upstream_error"},
+                status_code=502,
+            )
+        content_type = (resp.headers.get("content-type") or "audio/mpeg").split(";", 1)[0].strip().lower()
+        if not content_type.startswith("audio/") or not resp.content:
+            return JSONResponse({"ok": False, "error": "TTS sağlayıcısından ses verisi alınamadı.", "error_code": "tts_invalid_response"}, status_code=502)
+        return Response(
+            content=resp.content,
+            media_type=content_type,
+            headers={"Cache-Control": "no-store", "X-TTS-Provider": "configured-openai-compatible"},
+        )
+    except Exception:
+        return JSONResponse({"ok": False, "error": "TTS sağlayıcısına ulaşılamadı.", "error_code": "tts_connection_error"}, status_code=502)
+
+
 # ── Ana proxy: tek atış (non-stream) ────────────────────────────────────
-# ── Faz 6 (S2): API kimlik kâsası uçları ───────────────────────────────
-@app.post("/api/credentials")
-async def credentials_save(payload: dict):
-    """Koltuğun (base_url, api_key, model) üçlüsünü sunucu tarafında saklar."""
-    seat = (payload.get("seat") or "").strip().upper()
-    if seat not in engine.VALID_CRED_SEATS:
-        return JSONResponse({"ok": False, "error": f"Geçersiz koltuk: {seat!r}"}, status_code=400)
-    api_key = (payload.get("api_key") or "").strip()
-    base_url = (payload.get("base_url") or "").strip()
-    model = (payload.get("model") or "").strip()
-    if not api_key and not base_url:
-        return JSONResponse({"ok": False, "error": "Saklanacak anahtar veya uç adresi yok."}, status_code=400)
-    if base_url:
-        verr = _validate_base_url(base_url)
-        if verr:
-            return JSONResponse({"ok": False, "error": verr}, status_code=400)
-    ok = engine.save_api_credential(seat, base_url, api_key, model)
-    if not ok:
-        return JSONResponse({"ok": False, "error": "Kasa yazımı başarısız."}, status_code=500)
-    cred = engine.get_api_credential(seat)
-    key = cred.get("api_key", "") if cred else ""
+# Sunucu tarafındaki eski API anahtarı kasası kaldırıldı: uçlar yeni anahtar
+# kabul etmez ve eski SQLite kayıtları sohbet isteklerinde kullanılmaz.
+@app.api_route("/api/credentials", methods=["GET", "POST", "PUT", "DELETE"])
+async def credentials_vault_disabled():
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": "Sunucu anahtarı kasası devre dışı. Sağlayıcı anahtarını tarayıcıdaki koltuk ayarlarından bağlayın.",
+            "error_code": "credential_vault_disabled",
+        },
+        status_code=410,
+    )
+
+
+@app.api_route("/api/credentials/{seat}", methods=["GET", "POST", "PUT", "DELETE"])
+async def credentials_seat_vault_disabled(seat: str):
+    return await credentials_vault_disabled()
+
+
+def _extract_usage_telemetry(data: dict) -> dict:
+    """Extract token/cost telemetry if reported by upstream; never invent missing values."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+            "cost_usd": None,
+        }
+
+    def _opt_int(key: str):
+        val = usage.get(key)
+        return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+    raw_cost = usage.get("cost_usd", usage.get("cost", usage.get("total_cost")))
+    cost_usd = (
+        float(raw_cost)
+        if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
+        else None
+    )
     return {
-        "ok": True,
-        "seat": seat,
-        "key_hint": ("…" + key[-4:]) if key else "",
+        "prompt_tokens": _opt_int("prompt_tokens"),
+        "completion_tokens": _opt_int("completion_tokens"),
+        "total_tokens": _opt_int("total_tokens"),
+        "cost_usd": cost_usd,
     }
 
 
-@app.get("/api/credentials")
-async def credentials_list():
-    """Her koltuğun kâsa durumu (ham anahtar ASLA dönmez)."""
-    return {"ok": True, "credentials": engine.list_api_credentials()}
+async def _call_upstream_once(
+    t_base: str,
+    t_key: str,
+    t_model: str,
+    t_label: str,
+    messages: list[dict],
+    temperature: float,
+    max_tokens: int,
+) -> dict:
+    """Execute one non-streaming upstream chat completion call and capture honest telemetry."""
+    body: dict = {
+        "model": t_model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": False,
+    }
+    if max_tokens and max_tokens > 0:
+        body["max_tokens"] = max_tokens
+    req_timeout_s = 22.0 if _is_pollinations(t_base) else 28.0
+    t0 = time.perf_counter()
+    resp = None
+    max_tries = 2
+    async with _pollinations_guard(t_base, max_wait=10.0):
+        for attempt in range(max_tries):
+            resp = await asyncio.wait_for(
+                _get_http().post(
+                    _clean_base(t_base) + "/chat/completions",
+                    json=body,
+                    headers=_auth_headers(t_key),
+                ),
+                timeout=req_timeout_s,
+            )
+            if resp.status_code in (429, 402) and attempt < max_tries - 1:
+                retry_s = _extract_retry_seconds(resp.status_code, resp.text)
+                if retry_s <= 6:
+                    await asyncio.sleep(retry_s)
+                    continue
+            break
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if resp is None or resp.status_code != 200:
+        raise RuntimeError(f"upstream_status:{resp.status_code if resp is not None else 502}")
+    data = resp.json()
+    raw_content = _strip_think_tags(data["choices"][0]["message"]["content"])
+    content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
+    usage = _extract_usage_telemetry(data)
+    return {
+        "content": content,
+        "model": t_model,
+        "provider": t_label,
+        "latency_ms": latency_ms,
+        **usage,
+    }
 
 
-@app.delete("/api/credentials/{seat}")
-async def credentials_delete(seat: str):
-    seat = seat.strip().upper()
-    if seat not in engine.VALID_CRED_SEATS:
-        return JSONResponse({"ok": False, "error": f"Geçersiz koltuk: {seat!r}"}, status_code=400)
-    ok = engine.delete_api_credential(seat)
-    return {"ok": ok, "seat": seat, "deleted": ok}
+async def _run_live_audit_and_repair(
+    payload: ChatPayload,
+    prepared_messages: list[dict],
+    initial_content: str,
+    *,
+    request: Request,
+    t_base: str,
+    t_key: str,
+    t_model: str,
+    t_label: str,
+    latency_ms: float | None = None,
+    usage: dict | None = None,
+) -> dict:
+    """Run autonomous audit and bounded repair (max 2) for a live council response."""
+    sid = (payload.cognitive_session_id or "").strip()
+    u = usage or {}
+
+    async def _repair_callback(repair_messages: list[dict]) -> dict:
+        q_msg, q_code = _check_free_trial_quota(payload, request)
+        if q_msg:
+            return {
+                "content": "", "model": t_model, "provider": t_label,
+                "quota_blocked": True, "quota_error_code": q_code,
+            }
+        try:
+            return await _call_upstream_once(
+                t_base,
+                t_key,
+                t_model,
+                t_label,
+                repair_messages,
+                payload.temperature,
+                payload.max_tokens,
+            )
+        except Exception:  # noqa: BLE001
+            return {"content": "", "model": t_model, "provider": t_label}
+
+    try:
+        ctx_key = _cognitive_context_key_for_session(sid) if sid else None
+        return await neuro_bridge.run_autonomous_audit_and_repair(
+            sid,
+            initial_content,
+            messages=prepared_messages,
+            user_input_evidence=payload.user_input_evidence,
+            seat=payload.seat,
+            character_id=payload.cognitive_character_id,
+            context_key=ctx_key,
+            model=t_model,
+            provider=t_label,
+            latency_ms=latency_ms,
+            prompt_tokens=u.get("prompt_tokens"),
+            completion_tokens=u.get("completion_tokens"),
+            total_tokens=u.get("total_tokens"),
+            cost_usd=u.get("cost_usd"),
+            repair_fn=_repair_callback,
+        )
+    except Exception:
+        # Never turn a successful, billable upstream response into a retryable chat failure
+        # because the audit store or audit subsystem is unavailable.
+        return {
+            "final_content": initial_content,
+            "status": "audit_unavailable",
+            "repair_attempted": False,
+            "repair_attempts_used": 0,
+            "repair_blocked_by_quota": False,
+            "repair_succeeded": False,
+            "initial_quality": None,
+            "final_quality": None,
+            "has_unverified_claims": None,
+            "comparison": None,
+            "versions": [],
+            "audit_id": None,
+            "audit_persisted": False,
+            "audit_error_code": "audit_unavailable",
+        }
+
+
+async def _audit_progress_events(task: asyncio.Task, request: Request):
+    """Yield heartbeat markers while the bounded audit/repair task is still running."""
+    while not task.done():
+        done, _ = await asyncio.wait({task}, timeout=_AUDIT_SSE_HEARTBEAT_SECONDS)
+        if done:
+            break
+        if await request.is_disconnected():
+            task.cancel()
+            return
+        yield {"heartbeat": True}
+    try:
+        yield {"audit_run": task.result()}
+    except Exception:
+        yield {"audit_run": None}
+
+
+def _validate_chat_session_owner(payload: ChatPayload):
+    sid = (payload.cognitive_session_id or "").strip()
+    if not sid or not engine.session_exists(sid):
+        return None
+    if engine.session_owner_state(sid, payload.owner_token) == "forbidden":
+        return JSONResponse(
+            {"ok": False, "error": "Bu arşivlenmiş oturum başka bir tarayıcıya ait.", "error_code": "session_owner_required"},
+            status_code=403,
+        )
+    return None
 
 
 @app.post("/api/chat")
@@ -821,6 +1217,9 @@ async def chat(payload: ChatPayload, request: Request):
     limited = _check_rate_limit(request)
     if limited is not None:
         return limited
+    session_denied = _validate_chat_session_owner(payload)
+    if session_denied is not None:
+        return session_denied
     q_msg, q_code = _check_free_trial_quota(payload, request)
     if q_msg:
         return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
@@ -837,12 +1236,16 @@ async def chat(payload: ChatPayload, request: Request):
     )
 
     targets: list[tuple[str, str, str, str]] = [(_clean_base(base), api_key, model, _provider_label_for_url(base))]
-    if payload.use_pool and not payload.base_url:
+    if payload.use_pool and payload.allow_provider_fallback and not payload.base_url:
         targets.extend(_fallback_candidates(payload.seat, base))
 
     last_err = "Yapay zeka sunucusundan yanıt alınamadı."
     last_code = "upstream_error"
     for idx, (t_base, t_key, t_model, t_label) in enumerate(targets):
+        if idx > 0:
+            q_msg, q_code = _check_free_trial_quota(payload, request)
+            if q_msg:
+                return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
         if _validate_base_url(t_base):
             continue
         is_pool_target = _is_pollinations(t_base) or (payload.use_pool and not payload.base_url)
@@ -856,10 +1259,15 @@ async def chat(payload: ChatPayload, request: Request):
             body["max_tokens"] = payload.max_tokens
         req_timeout_s = 22.0 if _is_pollinations(t_base) else 28.0
         try:
+            t0 = time.perf_counter()
             resp = None
             max_tries = 2
             async with _pollinations_guard(t_base, max_wait=10.0):
                 for attempt in range(max_tries):
+                    if attempt > 0:
+                        q_msg, q_code = _check_free_trial_quota(payload, request)
+                        if q_msg:
+                            return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
                     resp = await asyncio.wait_for(
                         _get_http().post(
                             _clean_base(t_base) + "/chat/completions",
@@ -874,6 +1282,7 @@ async def chat(payload: ChatPayload, request: Request):
                             await asyncio.sleep(retry_s)
                             continue
                     break
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             if resp is None or resp.status_code != 200:
                 code = resp.status_code if resp is not None else 502
                 detail = resp.text[:400] if resp is not None else ""
@@ -884,7 +1293,46 @@ async def chat(payload: ChatPayload, request: Request):
             data = resp.json()
             raw_content = _strip_think_tags(data["choices"][0]["message"]["content"])
             content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
-            return {"ok": True, "content": content, "provider_label": t_label, "model": t_model}
+            out_payload: dict = {
+                "ok": True,
+                "content": content,
+                "provider_label": t_label,
+                "provider_id": _provider_id_for_url(t_base),
+                "model": t_model,
+                "provider_fallback_used": idx > 0,
+            }
+            if payload.cognitive_session_id and payload.auto_audit:
+                audit_run = await _run_live_audit_and_repair(
+                    payload,
+                    prepared_messages,
+                    content,
+                    request=request,
+                    t_base=t_base,
+                    t_key=t_key,
+                    t_model=t_model,
+                    t_label=t_label,
+                    latency_ms=latency_ms,
+                    usage=_extract_usage_telemetry(data),
+                )
+                out_payload["content"] = audit_run["final_content"]
+                out_payload["audit"] = {
+                    "audit_id": audit_run.get("audit_id"),
+                    "status": audit_run["status"],
+                    "repair_attempted": audit_run["repair_attempted"],
+                    "repair_attempts_used": audit_run["repair_attempts_used"],
+                    "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
+                    "repair_succeeded": audit_run["repair_succeeded"],
+                    "initial_quality": audit_run["initial_quality"],
+                    "final_quality": audit_run["final_quality"],
+                    "has_unverified_claims": audit_run["has_unverified_claims"],
+                    "comparison": audit_run.get("comparison"),
+                    "versions_count": len(audit_run.get("versions") or []),
+                    "audit_persisted": bool(audit_run.get("audit_persisted")),
+                    "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
+                    "audit_persisted": bool(audit_run.get("audit_persisted")),
+                    "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
+                }
+            return out_payload
         except KeyError:
             last_err, last_code = "Yapay zeka sunucusu beklenmeyen biçimde yanıt verdi.", "invalid_response"
             if idx < len(targets) - 1:
@@ -905,6 +1353,9 @@ async def chat_stream(payload: ChatPayload, request: Request):
     limited = _check_rate_limit(request)
     if limited is not None:
         return limited
+    session_denied = _validate_chat_session_owner(payload)
+    if session_denied is not None:
+        return session_denied
     q_msg, q_code = _check_free_trial_quota(payload, request)
     if q_msg:
         return JSONResponse({"ok": False, "error": q_msg, "error_code": q_code}, status_code=429)
@@ -921,13 +1372,18 @@ async def chat_stream(payload: ChatPayload, request: Request):
         _prepare_cognitive_messages(payload.messages, payload.seat, payload.cognitive_character_id, payload.cognitive_session_id)
     )
     targets: list[tuple[str, str, str, str]] = [(_clean_base(base), api_key, model, _provider_label_for_url(base))]
-    if payload.use_pool and not payload.base_url:
+    if payload.use_pool and payload.allow_provider_fallback and not payload.base_url:
         targets.extend(_fallback_candidates(payload.seat, base))
 
     async def event_generator():
         last_err = "Yanıt alınamadı."
         last_code = "upstream_error"
         for idx, (t_base, t_key, t_model, t_label) in enumerate(targets):
+            if idx > 0:
+                q_msg, q_code = _check_free_trial_quota(payload, request)
+                if q_msg:
+                    yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                    return
             if _validate_base_url(t_base):
                 continue
             is_poll = _is_pollinations(t_base)
@@ -949,6 +1405,11 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     poll_timeout = httpx.Timeout(22.0, connect=6.0, read=22.0, write=10.0)
                     async with _pollinations_guard(t_base, max_wait=10.0):
                         for attempt in range(2):
+                            if attempt > 0:
+                                q_msg, q_code = _check_free_trial_quota(payload, request)
+                                if q_msg:
+                                    yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                                    return
                             if await request.is_disconnected():
                                 return
                             resp = await _get_http().post(
@@ -976,13 +1437,52 @@ async def chat_stream(payload: ChatPayload, request: Request):
                         yield "data: " + json.dumps({"error": last_err, "error_code": last_code}, ensure_ascii=False) + "\n\n"
                         return
 
-                    yield "data: " + json.dumps({"meta": {"provider": t_label, "model": t_model}}, ensure_ascii=False) + "\n\n"
+                    yield "data: " + json.dumps({"meta": {
+                    "provider": t_label,
+                    "provider_id": _provider_id_for_url(t_base),
+                    "model": t_model,
+                    "provider_fallback_used": idx > 0,
+                }}, ensure_ascii=False) + "\n\n"
                     try:
-                        raw_content = _strip_think_tags(resp.json()["choices"][0]["message"]["content"])
+                        poll_data = resp.json()
+                        raw_content = _strip_think_tags(poll_data["choices"][0]["message"]["content"])
                         content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
                         if not content.strip():
                             raise ValueError("empty")
                         yield "data: " + json.dumps({"delta": content}, ensure_ascii=False) + "\n\n"
+                        if payload.cognitive_session_id and payload.auto_audit:
+                            audit_task = asyncio.create_task(_run_live_audit_and_repair(
+                                payload,
+                                prepared_messages,
+                                content,
+                                request=request,
+                                t_base=t_base,
+                                t_key=t_key,
+                                t_model=t_model,
+                                t_label=t_label,
+                                usage=_extract_usage_telemetry(poll_data),
+                            ))
+                            audit_run = None
+                            async for event in _audit_progress_events(audit_task, request):
+                                if event.get("heartbeat"):
+                                    yield "data: " + json.dumps({"heartbeat": True, "audit_status": "checking"}, ensure_ascii=False) + "\n\n"
+                                else:
+                                    audit_run = event.get("audit_run")
+                            if audit_run is None:
+                                return
+                            if audit_run["final_content"] != content:
+                                yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
+                            yield "data: " + json.dumps({"audit": {
+                                "status": audit_run["status"],
+                                "repair_succeeded": audit_run["repair_succeeded"],
+                                "repair_attempts_used": audit_run["repair_attempts_used"],
+                                "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
+                                "initial_quality": audit_run["initial_quality"],
+                                "final_quality": audit_run["final_quality"],
+                                "has_unverified_claims": audit_run["has_unverified_claims"],
+                                "audit_persisted": audit_run.get("audit_persisted", False),
+                                "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
+                            }}, ensure_ascii=False) + "\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     except Exception:  # noqa: BLE001
@@ -1003,6 +1503,11 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     body["max_tokens"] = payload.max_tokens
                 stream_timeout = httpx.Timeout(28.0, connect=8.0, read=25.0, write=10.0)
                 for attempt in range(2):
+                    if attempt > 0:
+                        q_msg, q_code = _check_free_trial_quota(payload, request)
+                        if q_msg:
+                            yield "data: " + json.dumps({"error": q_msg, "error_code": q_code}, ensure_ascii=False) + "\n\n"
+                            return
                     if await request.is_disconnected():
                         return
                     req = _get_http().build_request(
@@ -1037,22 +1542,66 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     yield "data: " + json.dumps({"error": last_err, "error_code": last_code}, ensure_ascii=False) + "\n\n"
                     return
 
-                yield "data: " + json.dumps({"meta": {"provider": t_label, "model": t_model}}, ensure_ascii=False) + "\n\n"
+                yield "data: " + json.dumps({"meta": {
+                    "provider": t_label,
+                    "provider_id": _provider_id_for_url(t_base),
+                    "model": t_model,
+                    "provider_fallback_used": idx > 0,
+                }}, ensure_ascii=False) + "\n\n"
                 ctype = resp.headers.get("content-type", "")
 
-                # Bazı uçlar stream bayrağını yok sayıp düz JSON döndürür → tek parça yayınla
+                # Bazı uçlar stream bayrağını yok sayıp düz JSON döndürür; bu yol da aynı denetimi uygular.
                 if "application/json" in ctype:
                     raw = (await resp.aread()).decode("utf-8", "ignore")
                     await resp.aclose()
                     resp = None
                     try:
-                        raw_content = _strip_think_tags(json.loads(raw)["choices"][0]["message"]["content"])
+                        poll_data = json.loads(raw)
+                        raw_content = _strip_think_tags(poll_data["choices"][0]["message"]["content"])
                         content = neuro_bridge.clean_human_speech(engine.filter_persona_text(raw_content))
-                        yield "data: " + json.dumps({"delta": content}, ensure_ascii=False) + "\n\n"
+                        if not content.strip():
+                            raise ValueError("empty response")
                     except Exception:  # noqa: BLE001
                         if idx < len(targets) - 1:
                             continue
                         yield "data: " + json.dumps({"error": "Yapay zeka sunucusu geçersiz yanıt döndürdü.", "error_code": "invalid_response"}, ensure_ascii=False) + "\n\n"
+                        return
+
+                    yield "data: " + json.dumps({"delta": content}, ensure_ascii=False) + "\n\n"
+                    if payload.cognitive_session_id and payload.auto_audit:
+                        audit_task = asyncio.create_task(_run_live_audit_and_repair(
+                            payload,
+                            prepared_messages,
+                            content,
+                            request=request,
+                            t_base=t_base,
+                            t_key=t_key,
+                            t_model=t_model,
+                            t_label=t_label,
+                            usage=_extract_usage_telemetry(poll_data),
+                        ))
+                        audit_run = None
+                        async for event in _audit_progress_events(audit_task, request):
+                            if event.get("heartbeat"):
+                                yield "data: " + json.dumps({"heartbeat": True, "audit_status": "checking"}, ensure_ascii=False) + "\n\n"
+                            else:
+                                audit_run = event.get("audit_run")
+                        if audit_run is None:
+                            return
+                        if audit_run["final_content"] != content:
+                            yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
+                        yield "data: " + json.dumps({"audit": {
+                            "status": audit_run["status"],
+                            "repair_attempted": audit_run["repair_attempted"],
+                            "repair_attempts_used": audit_run["repair_attempts_used"],
+                            "repair_blocked_by_quota": audit_run.get("repair_blocked_by_quota", False),
+                            "repair_succeeded": audit_run["repair_succeeded"],
+                            "initial_quality": audit_run["initial_quality"],
+                            "final_quality": audit_run["final_quality"],
+                            "has_unverified_claims": audit_run["has_unverified_claims"],
+                            "audit_persisted": audit_run.get("audit_persisted", False),
+                            "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
+                        }}, ensure_ascii=False) + "\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -1108,6 +1657,37 @@ async def chat_stream(payload: ChatPayload, request: Request):
                     cleaned = neuro_bridge.clean_human_speech(engine.filter_persona_text(_strip_think_tags(full_raw)))
                     if cleaned != full_raw:
                         yield "data: " + json.dumps({"replace": cleaned}, ensure_ascii=False) + "\n\n"
+                    if payload.cognitive_session_id and payload.auto_audit:
+                        audit_task = asyncio.create_task(_run_live_audit_and_repair(
+                            payload,
+                            prepared_messages,
+                            cleaned,
+                            request=request,
+                            t_base=t_base,
+                            t_key=t_key,
+                            t_model=t_model,
+                            t_label=t_label,
+                        ))
+                        audit_run = None
+                        async for event in _audit_progress_events(audit_task, request):
+                            if event.get("heartbeat"):
+                                yield "data: " + json.dumps({"heartbeat": True, "audit_status": "checking"}, ensure_ascii=False) + "\n\n"
+                            else:
+                                audit_run = event.get("audit_run")
+                        if audit_run is None:
+                            return
+                        if audit_run["final_content"] != cleaned:
+                            yield "data: " + json.dumps({"replace": audit_run["final_content"]}, ensure_ascii=False) + "\n\n"
+                        yield "data: " + json.dumps({"audit": {
+                            "status": audit_run["status"],
+                            "repair_succeeded": audit_run["repair_succeeded"],
+                            "repair_attempts_used": audit_run["repair_attempts_used"],
+                            "initial_quality": audit_run["initial_quality"],
+                            "final_quality": audit_run["final_quality"],
+                            "has_unverified_claims": audit_run["has_unverified_claims"],
+                            "audit_persisted": audit_run.get("audit_persisted", False),
+                            "audit_error_code": audit_run.get("audit_error_code") or ("audit_storage_failed" if audit_run.get("audit_storage_error") else None),
+                        }}, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
                 return
             except Exception as exc:  # noqa: BLE001
@@ -1290,9 +1870,81 @@ def _require_session_owner(session_id: str, request: Request):
 async def session_start(payload: dict):
     sid = (payload.get("session_id") or "").strip() or ("ses_" + uuid.uuid4().hex[:10])
     topic = (payload.get("topic") or "").strip() or "Yeni Tartışma"
+    try:
+        purpose = engine.normalize_session_purpose(payload.get("purpose"))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     # v2.7: tarayıcının sahiplik anahtarı özeti olarak saklanır (ham anahtar sunucuda kalmaz)
-    engine.create_session(sid, topic, owner_token=(payload.get("owner_token") or ""))
-    return {"ok": True, "session_id": sid}
+    engine.create_session(
+        sid, topic, owner_token=(payload.get("owner_token") or ""), purpose=purpose,
+    )
+    return {"ok": True, "session_id": sid, "purpose": purpose}
+
+
+@app.get("/api/session/{sid}/progress")
+async def session_progress_get(sid: str, request: Request):
+    denied = _require_session_owner(sid, request)
+    if denied is not None:
+        return denied
+    return {"ok": True, "session_id": sid, "progress": engine.get_session_progress(sid)}
+
+
+@app.put("/api/session/progress")
+async def session_progress_put(payload: dict, request: Request):
+    sid = (payload.get("session_id") or "").strip()
+    denied = _require_session_owner(sid, request)
+    if denied is not None:
+        return denied
+    try:
+        progress = engine.set_session_progress(sid, payload.get("progress"))
+    except LookupError:
+        return JSONResponse({"ok": False, "error": "Oturum bulunamadı."}, status_code=404)
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "session_id": sid, "progress": progress}
+
+
+@app.get("/api/session/{sid}/audits")
+async def session_audits_get(sid: str, request: Request, limit: int = 20):
+    denied = _require_session_owner(sid, request)
+    if denied is not None:
+        return denied
+    return {"ok": True, "session_id": sid, "audits": engine.get_session_audits(sid, limit=limit)}
+
+
+@app.post("/api/neuro/audit")
+async def neuro_audit_endpoint(payload: dict, request: Request):
+    content_length = request.headers.get("content-length", "")
+    if content_length.isdigit() and int(content_length) > _AUDIT_MAX_BODY_BYTES:
+        return JSONResponse({"ok": False, "error": "Denetim isteği çok büyük."}, status_code=413)
+    limited = _check_rate_limit(request, limit_override=_AUDIT_RATE_LIMIT_PER_MIN)
+    if limited is not None:
+        return limited
+    sid = (payload.get("session_id") or "").strip()
+    denied = _require_session_owner(sid, request)
+    if denied is not None:
+        return denied
+    raw_text = payload.get("response_text")
+    revised = payload.get("revised_text")
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return JSONResponse({"ok": False, "error": "Denetim metni boş veya geçersiz."}, status_code=400)
+    if len(raw_text) > _AUDIT_MAX_TEXT_CHARS or (revised is not None and (not isinstance(revised, str) or len(revised) > _AUDIT_MAX_TEXT_CHARS)):
+        return JSONResponse({"ok": False, "error": "Denetim metni karakter sınırını aşıyor."}, status_code=413)
+    text = raw_text
+    context_key = _cognitive_context_key_for_session(sid)
+    common = {
+        "seat": str(payload.get("seat") or ""),
+        "character_id": str(payload.get("character_id") or ""),
+        "context_key": context_key,
+    }
+    try:
+        if revised is not None:
+            result = neuro_bridge.compare_council_revisions(sid, text, str(revised), **common)
+            return result
+        report = neuro_bridge.audit_council_response(sid, text, **common)
+        return {"ok": True, "audit": report}
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
 @app.post("/api/session/record_message")
