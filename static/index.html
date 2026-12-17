@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yuvarlak Masa — Gerçek Hayat Karar Masası</title>
   <meta name="description" content="Tek bir yapay zekaya güvenme. Konunu farklı uzmanların ve farklı yapay zekaların önüne koy, birbirlerine itiraz etsinler, sonunda net karar özetini al." />
+  <meta property="og:title" content="Yuvarlak Masa — Gerçek Hayat Karar Masası" />
+  <meta property="og:description" content="Tek bir yapay zekaya güvenme. Konunu farklı uzmanların ve farklı yapay zekaların önüne koy, birbirlerine itiraz etsinler, sonunda net karar özetini al." />
+  <meta property="og:image" content="/static/assets/vitrin-kendi-masani-kur.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="/static/assets/vitrin-kendi-masani-kur.jpg" />
   <!-- Yerel varlıklar: CDN bağımlılığı yok (çevrimdışı da çalışır). Yeniden derleme: tailwind.config.js + static/tailwind.src.css -->
   <link rel="stylesheet" href="/static/tailwind.css" />
   <script src="/static/vendor/lucide.min.js"></script>
@@ -189,6 +194,9 @@
       border-radius: 10px; padding: 6px 9px;
     }
     .crt-line { height: 1px; background: linear-gradient(90deg, transparent, rgba(232,180,90,.55), transparent); }
+    /* Ana vitrin bandı */
+    .vitrin-banner { margin: 0; border-bottom: 1px solid rgba(232,180,90,.16); }
+    .vitrin-banner img { display: block; width: 100%; height: clamp(170px, 30vw, 320px); object-fit: cover; object-position: center 36%; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased min-h-screen transition-colors duration-200">
@@ -239,6 +247,9 @@
 
     <!-- ═══ GİRİŞ SAHNESİ: ÜRÜNÜN KENDİSİ — Yuvarlak Masa, örnek bir tartışmada ═══ -->
     <section id="landingStage" class="stage-shell rounded-3xl overflow-hidden relative fade-in">
+      <figure class="vitrin-banner">
+        <img src="/static/assets/vitrin-kendi-masani-kur.jpg" alt="Yuvarlak Masa — Kendi Masanı Kur: Tek yapay zeka seni pohpohlar, Yuvarlak Masa gerçeği tartışır." />
+      </figure>
       <div class="px-4 sm:px-6 pt-5 pb-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
@@ -255,7 +266,7 @@
         </p>
       </div>
 
-      <div class="stage-grid">
+      <div class="stage-grid" id="demoBody">
         <!-- Katılımcı rayı -->
         <aside class="stage-panel" id="demoSeatRail">
           <div class="stage-panel-title">Masadakiler</div>
@@ -291,6 +302,9 @@
         <button id="demoReplayBtn" type="button" class="btn-ghost-dark inline-flex items-center gap-2">
           <span aria-hidden="true">↻</span> Örneği yeniden izle
         </button>
+        <button id="demoToggleBtn" type="button" class="btn-ghost-dark inline-flex items-center gap-2">
+          <span aria-hidden="true">▾</span> <span id="demoToggleLabel">Örneği gizle</span>
+        </button>
         <span class="text-[11px] text-slate-500">İzle → sorunu yaz → masaya müdahale et</span>
       </div>
     </section>
@@ -322,6 +336,22 @@
 
     <!-- Giriş & Soru Kartı -->
     <section id="questionCard" class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+
+      <!-- İki kapı: Yakınlar / Uzmanlar -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2" id="modeTabs" role="tablist" aria-label="Masa modu">
+          <button data-mode="yakin" type="button" class="mode-tab inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition">
+            <i data-lucide="heart" class="w-3.5 h-3.5"></i><span>Yakınlar Masası</span>
+          </button>
+          <button data-mode="uzman" type="button" class="mode-tab inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition">
+            <i data-lucide="users" class="w-3.5 h-3.5"></i><span>Uzmanlar Masası</span>
+          </button>
+        </div>
+        <button id="addCustomSeatBtnTop" type="button" class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
+          + Kendi katılımcını ekle
+        </button>
+      </div>
+      <div id="yakinChips" class="hidden flex-wrap gap-1.5 sm:gap-2"></div>
 
       <!-- 5 Gerçek Hayat Masası Seçici -->
       <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" id="tableTabs"></div>
@@ -471,7 +501,7 @@
         <div id="verdictBody" class="text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line"></div>
         <div id="outcomeSections" class="hidden space-y-0"></div>
         <p id="claimLegend" class="hidden text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-slate-700 pt-2">İddia etiketleri: <b>[KAYNAK]</b> tutanakta dayanak var · <b>[YORUM]</b> çıkarımdır · <b>[VARSAYIM]</b> kanıtlanmamış varsayım — iddiaları böyle ayırt edebilirsin.</p>
-        <p class="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-slate-700 pt-2.5">
+        <p id="verdictDisclaimer" class="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-slate-700 pt-2.5">
           Bu çıktı bir yapay zekâ değerlendirmesidir; <strong class="font-semibold text-slate-600 dark:text-slate-300">yatırım, hukuk veya psikoloji tavsiyesi değildir</strong>. Tartışmaya yazdıkların seçtiğin yapay zekâ hizmetlerine gönderilir; sunucuda arşivle seçeneğini açmadıysan kayıtlar yalnızca bu tarayıcıda kalır.
         </p>
       </div>
@@ -492,13 +522,13 @@
       <div id="messagesContainer" class="space-y-3"></div>
 
       <!-- Masaya Yaz / Yön Değiştir / Devam Ettir Çubuğu (Her an aktif) -->
-      <div id="followUpBox" class="hidden bg-white dark:bg-slate-900 border border-brand-200/80 dark:border-indigo-500/30 rounded-2xl p-4 shadow-sm space-y-3 fade-in">
+      <div id="followUpBox" class="hidden bg-white dark:bg-slate-900 border border-brand-200/80 dark:border-indigo-500/30 rounded-2xl p-4 shadow-sm space-y-3 fade-in sticky bottom-3 z-30">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
             <i data-lucide="message-square-plus" class="w-4 h-4 text-brand-600 dark:text-indigo-400"></i>
-            <span>Masaya Müdahale Et / Konuyu Devam Ettir</span>
+            <span>Sen Araya Gir — Masaya Müdahale Et</span>
           </div>
-          <span class="text-[11px] text-slate-500 dark:text-slate-400">Yazdıklarını ve tüm detayları bütün koltuklar birlikte takip eder.</span>
+          <span class="text-[11px] text-slate-500 dark:text-slate-400">İstediğin an yaz; bütün koltuklar takip eder.</span>
         </div>
 
         <div class="flex flex-wrap gap-1.5">
@@ -511,6 +541,12 @@
           </button>
           <button type="button" data-followup="Bunu büyük risk almadan en ucuz ve hızlı şekilde nasıl test edebilirim?" class="quick-followup px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
             En risksiz deneme yolu ne?
+          </button>
+          <button type="button" data-followup="Herkes kendi duygusunu tek cümleyle söylesin, sonra birbirine yanıt versin." class="quick-followup-yakin hidden px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
+            Herkes duygusunu söylesin
+          </button>
+          <button type="button" data-followup="Şimdi herkes birbirinin sözüne doğrudan yanıt versin; kimse kimseyi yargılamasın." class="quick-followup-yakin hidden px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
+            Birbirinize yanıt verin
           </button>
           <button type="button" id="refreshVerdictBtn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:text-emerald-300 transition">
             <i data-lucide="gavel" class="w-3.5 h-3.5"></i>
@@ -697,7 +733,7 @@
       <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Yapay Zeka Sağlayıcıları</h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Hızlı kurulum tek sağlayıcıdır. Gerçek çoklu model oturumunda masadaki tüm model koltukları—moderatör, tartışmacılar, nörodinamik koltuk, özel katılımcılar ve hakem—ayrı sağlayıcı/model kullanmalı.</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Tek sağlayıcıyla da çalışırsın; anahtarsız paylaşımlı havuzla (Pollinations) da başlayabilirsin. Farklı sağlayıcılar daha çeşitli bakış açıları verebilir — öneri, zorunlu değil.</p>
         </div>
         <button id="closeProvidersBtn" type="button" aria-label="Kapat" class="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-slate-800 transition">
           <i data-lucide="x" class="w-5 h-5"></i>
@@ -740,7 +776,7 @@
 
         <!-- Alt Sekme 2: Her Koltuğa Ayrı Sağlayıcı -->
         <div id="ptab-seats" class="hidden space-y-3">
-          <p class="text-xs text-slate-600 dark:text-slate-400">Moderatör dahil masadaki her model koltuğu için ayrı sağlayıcı ve model bağla; ücretsiz erişim koşulları değişebilir. <strong>Anahtar tarayıcıda saklanır, ancak istek sırasında bu uygulamanın sunucusundan seçtiğin sağlayıcıya iletilir; uygulama sunucusunda kalıcı olarak saklanmaz.</strong></p>
+          <p class="text-xs text-slate-600 dark:text-slate-400">İstersen her koltuğa ayrı sağlayıcı/model bağla — daha çeşitli bakış açıları için önerilir, zorunlu değildir. Tek sağlayıcı veya anahtarsız havuzla da çalışır; ücretsiz erişim koşulları değişebilir. <strong>Anahtar tarayıcıda saklanır, ancak istek sırasında bu uygulamanın sunucusundan seçtiğin sağlayıcıya iletilir; uygulama sunucusunda kalıcı olarak saklanmaz.</strong></p>
           <div id="perSeatConfigList" class="space-y-3"></div>
         </div>
 
@@ -871,6 +907,26 @@
           { seat: "C", id: "satis_pazarlama", name: "Satış & Büyüme", role: "İlk 100 Müşteri", dot: "bg-emerald-600", badge: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
           { seat: "D", id: "operasyon_gercekcisi", name: "Operasyon Gözü", role: "Kira & Vergi", dot: "bg-amber-600", badge: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300" }
         ]
+      },
+      {
+        id: "fikir",
+        label: "Fikir & Dünya Görüşü",
+        icon: "book-open",
+        headline: "Fikirleri farklı dünya görüşleriyle çarpıştır.",
+        subtitle: "Sorgulayıcı filozof, bilim gözü, tarihçi ve etik uzmanı soruyu farklı açılardan açsın.",
+        placeholder: "Örn: Özgürlük ile güvenlik arasında hangisi daha önemli? Din eğitimi zorunlu olmalı mı?",
+        scenarios: [
+          { label: "Özgürlük mü, güvenlik mi?", q: "Özgürlük ile güvenlik arasında seçim yapmak zorunda kalsak hangisi daha önemli? Neden?" },
+          { label: "Din eğitimi zorunlu olmalı mı?", q: "Okullarda din eğitimi zorunlu olmalı mı, seçmeli mi olmalı? Farklı bakış açıları ne diyor?" },
+          { label: "Yapay zekâ insanı tehdit mi?", q: "Yapay zekâ insanlık için fırsat mı, tehdit mi? Kanıt ve örneklerle tartışın." },
+          { label: "Mutluluk mu, anlam mı?", q: "İyi bir hayat için mutluluk mu daha önemli, anlam mı? Farklı görüşler nasıl bakıyor?" }
+        ],
+        seats: [
+          { seat: "A", id: "sorgulayici_filozof", name: "Sorgulayıcı Filozof", role: "Varsayım & Tanım", dot: "bg-violet-600", badge: "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
+          { seat: "B", id: "bilim_gozu", name: "Bilim Gözü", role: "Kanıt & Yöntem", dot: "bg-cyan-600", badge: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300" },
+          { seat: "C", id: "tarihci", name: "Tarihçi", role: "Bağlam & Örnek", dot: "bg-amber-600", badge: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300" },
+          { seat: "D", id: "etik_uzmani", name: "Etik Uzmanı", role: "Değer & Sonuç", dot: "bg-emerald-600", badge: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" }
+        ]
       }
     ];
 
@@ -883,12 +939,42 @@
       { seat: "F", id: "norodinamik_ajan", name: "Nörodinamik Ajan", role: "Kanıt & Öz Denetim", dot: "bg-purple-700", badge: "bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300", fixed: true, neuro: true }
     ];
 
+    // ═══════════════════════════════════════════════════════════════════
+    // YAKINLAR MASASI — yakın şablonları (2 cümlelik tarifle koltuğa oturur)
+    // ═══════════════════════════════════════════════════════════════════
+    const YAKINLAR_TEMPLATES = [
+      { id: "anne", name: "Anne", role: "Korumacı & Endişeli", dot: "bg-rose-500", badge: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", brief: "Çok korumacısın, hemen endişelenirsin; evladının iyiliğini düşünürsün ama bazen fazla müdahale edersin. Sıcak, telaşlı, gündelik dille konuşursun." },
+      { id: "baba", name: "Baba", role: "Az Konuşan & Maddi Göz", dot: "bg-slate-600", badge: "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200", brief: "Az konuşursun ama maddi tarafına takılırsın; 'bunu kim ödeyecek, sonra ne olacak' diye sorarsın. Sakin, kısa, pratik konuşursun." },
+      { id: "kardes", name: "Kardeş", role: "Destekleyici & Dürüst", dot: "bg-emerald-600", badge: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", brief: "Kardeşini desteklersin ama yalan söylemezsin; bazen sert ama iyi niyetli konuşursun. Samimi, gündelik dille konuşursun." },
+      { id: "sevgili", name: "Sevgili", role: "Partner & Duygusal", dot: "bg-pink-600", badge: "bg-pink-50 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300", brief: "Partnerinle aynı geleceği paylaşıyorsun; duygularını açıkça söylersin, bazen alınırsın. Sıcak, samimi konuşursun." },
+      { id: "patron", name: "Patron", role: "İş & Performans Gözü", dot: "bg-indigo-600", badge: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300", brief: "İş tarafına bakarsın; performansı, güvenilirliği ve işin sürekliliğini önemsesin. Net, ölçülü konuşursun." },
+      { id: "arkadas", name: "Yakın Arkadaş", role: "Dürüst & Pohpohlamayan", dot: "bg-amber-600", badge: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300", brief: "En yakın arkadaşısın; pohpohlamazsın, gerçeği söylersin ama destek de olursun. Dobra, samimi konuşursun." }
+    ];
+
+    const YAKINLAR_TABLE = {
+      id: "yakinlar",
+      label: "Yakınlar Masası",
+      icon: "heart",
+      headline: "Zor konuşmayı önce masada prova et.",
+      subtitle: "Yakınlarını oturt: kim nasıl tepki verir, gör. Sen araya gir, yön ver.",
+      placeholder: "Örn: Anneme işten ayrılacağımı nasıl söylerim? Babam ne der?",
+      scenarios: [
+        { label: "Anneme işten ayrılacağımı söylemek", q: "Anneme işten ayrılıp kendi işimi kuracağımı söylemek istiyorum. Nasıl tepki verir, bunu nasıl anlatmalıyım?" },
+        { label: "Babamla para konuşması", q: "Babamdan borç isteyeceğim. Maddi tarafına takılır, az konuşur. Bu konuşma nasıl geçer?" },
+        { label: "Sevgilime taşınma teklifim", q: "Sevgilime aynı eve taşınmayı teklif edeceğim. Duygusal olarak nasıl tepki verir?" },
+        { label: "Patronuma zam istemek", q: "Patronumdan zam isteyeceğim. Performans gözüyle nasıl karşılar?" }
+      ],
+      seats: []
+    };
+
     // =========================================================================
     // DURUM YÖNETİMİ
     // =========================================================================
     const state = {
       activeTab: "debate",
+      mode: "uzman",
       tableId: "para",
+      yakinSelected: new Set(),
       disabledSeats: new Set(),
       charactersById: {},
       providersCatalog: [],
@@ -984,7 +1070,27 @@
       }, 3200);
     }
 
+    function yakinActiveSeats() {
+      const letters = ["A", "B", "C", "D"];
+      return YAKINLAR_TEMPLATES
+        .filter(t => state.yakinSelected.has(t.id))
+        .slice(0, 4)
+        .map((t, i) => ({
+          seat: letters[i],
+          id: "yakin_" + t.id,
+          name: t.name,
+          role: t.role,
+          dot: t.dot,
+          badge: t.badge,
+          yakin: true,
+          brief: t.brief
+        }));
+    }
+
     function currentTable() {
+      if (state.mode === "yakin") {
+        return { ...YAKINLAR_TABLE, seats: yakinActiveSeats() };
+      }
       return DECISION_TABLES.find(t => t.id === state.tableId) || DECISION_TABLES[0];
     }
 
@@ -1011,12 +1117,30 @@
       `\n\nGÜNCEL TARİH: Şu an ${CURRENT_YEAR} yılındayız; 2023 veya 2024 gibi geçmiş yılları asla "güncel/bugün" gibi anma.` +
       "\nKESİN GERÇEKLİK KURALI: Güncel Türkiye faiz oranlarını, enflasyonu, döviz kurunu, asgari ücreti, kira/kredi yüzdelerini veya değişen mevzuat rakamlarını ASLA ezberden veya eski/yabancı verilere bakarak uydurma. Kullanıcının vermediği güncel bir oran gerekiyorsa kesin sayı uydurmak yerine oran/kural mantığıyla analiz yap (ör. taksit/gelir oranı, nakit yastığı ayı, maliyet-getiri farkı) ve gerekirse kullanıcıdan güncel oranı yazmasını iste.";
 
-    // Faz 1 (canlı kalite denetimi): tüm koltuklar için ortak kanıt ve dil disiplini
+    // Faz 1 (canlı kalite denetimi): uzmanlar için ortak kanıt ve dil disiplini
     const EVIDENCE_LANG_RULE =
       "\nKANIT KURALI (Faz 1): Tutanakta kaynak yoksa \"evrim biyolojisi kanıtladığı\", \"ontolojik zorunluluktur\", \"bilimsel olarak ispatlanmıştır\" gibi dış otorite iddialarını KULLANMA; böyle bir düşünceyi \"benim varsayımım\" diye sun ve kanıt durumunu açıkça yaz." +
       "\nDİL KURALI (Faz 1): Sade, doğal Türkçe konuş; \"köpek gibi\", \"saf hayvan\" gibi aşağılayıcı veya çeviri kokan sert benzetmeleri ve abartılı metaforları kullanma; kısa, düz cümleler kur.";
 
+    // Yakınlar Masası: analitik/rapor dili yasak, günlük ve tepkili konuşma
+    const YAKINLAR_RULE =
+      "\nYAKINLAR KURALI: Analitik, resmi veya rapor dili kullanma; sayı, oran, kanıt durumu gibi uzman jargonuyla konuşma. Günlük konuşma dilinde, duygusal ve doğal konuş; 1-3 cümleyle, uzunluk değişken olabilir. Sadece kullanıcıya değil, masadaki diğer kişilerin söylediklerine de doğrudan tepki ver (ör. kardeş savunurken babanın itiraz etmesi). Önceki konuşmacının sözüne adıyla veya 'sen' diye değinerek yanıt ver. Kendi adını başa yazma.";
+
     function getExpertSystemPrompt(seatObj) {
+      if (state.mode === "yakin") {
+        if (seatObj && seatObj.prompt) {
+          const own = seatObj.prompt;
+          return own.includes("YAKINLAR KURALI") ? own : (own + YAKINLAR_RULE);
+        }
+        if (seatObj && seatObj.yakin) {
+          return `Sen Yuvarlak Masa'daki ${seatObj.name} (${seatObj.role}) karakterisin. ${seatObj.brief || ""}` + YAKINLAR_RULE;
+        }
+        const dbChar = state.charactersById[seatObj.id];
+        const base = (dbChar && dbChar.system_prompt)
+          ? dbChar.system_prompt
+          : `Sen Yuvarlak Masa'da oturan ${seatObj.name} (${seatObj.role}) yakın karakterisin. Günlük dille, duygusal ve doğal konuş; önceki konuşmacıya doğrudan tepki ver. Kendi adını başa yazma.`;
+        return base.includes("YAKINLAR KURALI") ? base : (base + YAKINLAR_RULE);
+      }
       if (seatObj && seatObj.prompt) {
         // v2.7: kullanıcının kurduğu katılımcı — kendi yazdığı/ürettirdiği istem
         const own = seatObj.prompt;
@@ -1496,33 +1620,108 @@
     // =========================================================================
     // ARAYÜZ ÇİZİMİ (5 MASA & UZMANLAR)
     // =========================================================================
+    const MODE_KEY = "ym_mode_v1";
+    function loadMode() {
+      try { return localStorage.getItem(MODE_KEY) === "yakin" ? "yakin" : "uzman"; } catch (_) { return "uzman"; }
+    }
+    function saveMode(m) {
+      try { localStorage.setItem(MODE_KEY, m); } catch (_) {}
+    }
+    function setMode(m) {
+      if (state.isRunning) return;
+      state.mode = m === "yakin" ? "yakin" : "uzman";
+      saveMode(state.mode);
+      if (state.mode === "yakin") state.disabledSeats.add("F");
+      else state.disabledSeats.delete("F");
+      // Yakınlar hızlı tepkileri yalnızca Yakınlar modunda görünür
+      document.querySelectorAll(".quick-followup-yakin").forEach(b => {
+        b.classList.toggle("hidden", state.mode !== "yakin");
+      });
+      // Yakınlar'da iddia etiketleri ve doğrulama dili gizli; insani özet başlığı
+      const legend = document.getElementById("claimLegend");
+      if (legend) legend.classList.add("hidden");
+      const verdictTitle = document.querySelector("#verdictCard h3");
+      if (verdictTitle) {
+        verdictTitle.textContent = state.mode === "yakin" ? "Masanın Özeti — İnsani Değerlendirme" : "Masanın Çıktısı — Gerekçeli Değerlendirme";
+      }
+      renderTableUI();
+    }
+
     function renderTableUI() {
       const tbl = currentTable();
 
-      // 5 Masa Sekmesi
-      const tabsEl = document.getElementById("tableTabs");
-      tabsEl.innerHTML = DECISION_TABLES.map(t => {
-        const active = t.id === state.tableId;
-        return `
-          <button type="button" data-table-id="${t.id}" class="table-tab inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
-            active
-              ? "bg-brand-600 text-white shadow-sm"
-              : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-          }">
-            <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i>
-            <span>${escapeHtml(t.label)}</span>
-          </button>
-        `;
-      }).join("");
-
-      tabsEl.querySelectorAll(".table-tab").forEach(btn => {
-        btn.addEventListener("click", () => {
-          if (state.isRunning) return;
-          state.tableId = btn.getAttribute("data-table-id");
-          state.disabledSeats.clear();
-          renderTableUI();
-        });
+      // Mod sekmeleri
+      document.querySelectorAll(".mode-tab").forEach(btn => {
+        const active = btn.getAttribute("data-mode") === state.mode;
+        btn.className = "mode-tab inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition " + (
+          active
+            ? "bg-brand-600 text-white shadow-sm"
+            : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+        );
       });
+
+      // Yakın şablon çipleri (yalnızca Yakınlar modunda)
+      const yakinEl = document.getElementById("yakinChips");
+      if (yakinEl) {
+        if (state.mode === "yakin") {
+          yakinEl.classList.remove("hidden");
+          yakinEl.classList.add("flex");
+          yakinEl.innerHTML = YAKINLAR_TEMPLATES.map(t => {
+            const on = state.yakinSelected.has(t.id);
+            return `<button type="button" data-yakin="${t.id}" class="yakin-chip text-xs px-3 py-1.5 rounded-full border transition ${
+              on
+                ? "bg-brand-600 border-brand-600 text-white"
+                : "bg-slate-100 hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-800 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 text-slate-700 dark:text-slate-300 border-transparent hover:border-brand-200 dark:hover:border-indigo-500/30"
+            }">${on ? "✓ " : ""}${escapeHtml(t.name)}</button>`;
+          }).join("") + `<span class="text-[11px] text-slate-500 dark:text-slate-400 self-center">En az 2 yakın seç; istersen + Kendi katılımcını ekle ile tarif yaz.</span>`;
+          yakinEl.querySelectorAll(".yakin-chip").forEach(btn => {
+            btn.addEventListener("click", () => {
+              if (state.isRunning) return;
+              const id = btn.getAttribute("data-yakin");
+              if (state.yakinSelected.has(id)) state.yakinSelected.delete(id);
+              else {
+                if (state.yakinSelected.size >= 4) { showToast("En fazla 4 yakın oturtabilirsin."); return; }
+                state.yakinSelected.add(id);
+              }
+              renderTableUI();
+            });
+          });
+        } else {
+          yakinEl.classList.add("hidden");
+          yakinEl.classList.remove("flex");
+          yakinEl.innerHTML = "";
+        }
+      }
+
+      // 5 Masa Sekmesi (yalnızca Uzmanlar modunda)
+      const tabsEl = document.getElementById("tableTabs");
+      if (state.mode === "yakin") {
+        tabsEl.classList.add("hidden");
+      } else {
+        tabsEl.classList.remove("hidden");
+        tabsEl.innerHTML = DECISION_TABLES.map(t => {
+          const active = t.id === state.tableId;
+          return `
+            <button type="button" data-table-id="${t.id}" class="table-tab inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
+              active
+                ? "bg-brand-600 text-white shadow-sm"
+                : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+            }">
+              <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i>
+              <span>${escapeHtml(t.label)}</span>
+            </button>
+          `;
+        }).join("");
+
+        tabsEl.querySelectorAll(".table-tab").forEach(btn => {
+          btn.addEventListener("click", () => {
+            if (state.isRunning) return;
+            state.tableId = btn.getAttribute("data-table-id");
+            state.disabledSeats.clear();
+            renderTableUI();
+          });
+        });
+      }
 
       document.getElementById("heroTitle").textContent = tbl.headline;
       document.getElementById("heroSubtitle").textContent = tbl.subtitle;
@@ -1750,7 +1949,7 @@
         </div>
         <div class="neuro-chip hidden"></div>
         <div class="inner-voice hidden text-xs italic text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-dashed border-rose-200 dark:border-rose-500/30 rounded-xl px-3 py-2"></div>
-        <div class="card-actions hidden pt-1 flex flex-wrap items-center gap-3">
+        <div class="card-actions hidden pt-1 flex flex-wrap items-center gap-2">
           <button type="button" class="speak-btn inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 transition" aria-label="Bu yanıtı seslendir">
             <span aria-hidden="true">🔊</span><span>Dinle</span>
           </button>
@@ -1758,14 +1957,19 @@
             <i data-lucide="book-open-text" class="w-3.5 h-3.5"></i>
             <span>Daha Detaylı Anlat</span>
           </button>
-          <button type="button" class="ask-seat-btn inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white transition">
-            <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
-            <span>Bu Koltuğa Sor</span>
-          </button>
-          <button type="button" class="verify-claim-btn inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-brand-600 dark:text-slate-400 dark:hover:text-indigo-400 transition">
-            <i data-lucide="search-check" class="w-3.5 h-3.5"></i>
-            <span>İddiayı İnternette Doğrula</span>
-          </button>
+          <div class="card-more relative inline-flex">
+            <button type="button" class="card-more-btn inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition" aria-haspopup="menu" aria-expanded="false" aria-label="Diğer kart seçenekleri">
+              <i data-lucide="more-horizontal" class="w-3.5 h-3.5"></i><span>Diğer</span>
+            </button>
+            <div class="card-more-menu hidden absolute right-0 bottom-full mb-1 z-20 min-w-[180px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1" role="menu">
+              <button type="button" class="ask-seat-btn flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition" role="menuitem">
+                <i data-lucide="message-circle" class="w-3.5 h-3.5"></i><span>Bu Koltuğa Sor</span>
+              </button>
+              <button type="button" class="verify-claim-btn flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 transition" role="menuitem">
+                <i data-lucide="search-check" class="w-3.5 h-3.5"></i><span>İddiayı İnternette Doğrula</span>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="verify-result hidden text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-700 dark:text-slate-300 whitespace-pre-line"></div>
       `;
@@ -1891,6 +2095,7 @@
 
     // ── Nörodinamik ajan: sunucudaki GERÇEK bilişsel durumu okur ──
     async function attachNeuroState(ui) {
+      if (state.mode === "yakin") return; // Yakınlar'da nörodinamik çip gizli
       if (!ui || !ui.neuroEl || !state.sessionId) return;
       try {
         const resp = await fetch("/api/neuro/state");
@@ -2038,12 +2243,30 @@
 
     function bindCardActionButtons(ui, seatObj, cleanText) {
       ui.actionsEl.classList.remove("hidden");
+      // Yakınlar'da doğrulama menüde gizli
+      if (state.mode === "yakin" && ui.verifyBtn) ui.verifyBtn.classList.add("hidden");
       ui.speakBtn.addEventListener("click", () => enqueueSpeech(seatObj.seat, cleanText));
       if (autoSpeechEnabled) enqueueSpeech(seatObj.seat, cleanText);
       ui.elaborateBtn.addEventListener("click", () => {
         askSeatElaborate(seatObj, cleanText);
       });
+      const moreBtn = ui.card.querySelector(".card-more-btn");
+      const moreMenu = ui.card.querySelector(".card-more-menu");
+      if (moreBtn && moreMenu) {
+        moreBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const open = moreMenu.classList.toggle("hidden");
+          moreBtn.setAttribute("aria-expanded", String(!open));
+        });
+        document.addEventListener("click", (e) => {
+          if (!moreMenu.contains(e.target) && e.target !== moreBtn) {
+            moreMenu.classList.add("hidden");
+            moreBtn.setAttribute("aria-expanded", "false");
+          }
+        });
+      }
       ui.askSeatBtn.addEventListener("click", () => {
+        if (moreMenu) moreMenu.classList.add("hidden");
         const sel = document.getElementById("followUpTarget");
         if (sel) sel.value = seatObj.seat;
         const inp = document.getElementById("followUpInput");
@@ -2317,9 +2540,13 @@
       ui.card.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
       const participants = activeSeatsList().map(x => `${x.name} (${x.role})`).join(", ");
-      const userContent = kind === "intro"
-        ? `Gündem: ${question}${state.questionContext || ""}\nMasadakiler: ${participants}\n\nMasayı topla: (1) konuyu tek cümlede netleştir, (2) tartışmanın hangi sorulara yanıt vermesi gerektiğini söyle, (3) kuralı hatırlat: her katılımcı önceki konuşmacının sözüne yanıt verecek, kanıtsız kesin hüküm yok. 3-4 kısa cümle.`
-        : `Gündem: ${question}${state.questionContext || ""}${buildSharedTranscriptContext()}\n\nTartışmayı derinleştir: (1) masadaki ÇELİŞKİLERİ tek tek görünür kıl, (2) tekrar eden argümanları kes, (3) kanıt boşluğu / doğrulanamaz iddiaları işaretle, (4) tartışmayı ilerletecek TEK bir derinleştirme sorusu sor. 4-5 kısa cümle; taraf tutma, süreç dışında yorum yapma.`;
+      const userContent = state.mode === "yakin"
+        ? (kind === "intro"
+          ? `Konu: ${question}${state.questionContext || ""}\nMasadakiler: ${participants}\n\nKolaylaştırıcı olarak masayı aç: (1) konuyu tek cümlede sakinleştir, (2) herkesin sırayla ve birbirine yanıt vererek konuşacağını söyle, (3) kimseyi yargılamadan dinleneceğini hatırlat. 2-3 kısa, sıcak cümle.`
+          : `Konu: ${question}${state.questionContext || ""}${buildSharedTranscriptContext()}\n\nKolaylaştırıcı olarak toparla: (1) kim ne hissetti, tek cümleyle özetle, (2) tekrarı kes, (3) konuşmayı yumuşatacak TEK bir soru sor. 2-3 kısa, sıcak cümle; taraf tutma.`)
+        : (kind === "intro"
+          ? `Gündem: ${question}${state.questionContext || ""}\nMasadakiler: ${participants}\n\nMasayı topla: (1) konuyu tek cümlede netleştir, (2) tartışmanın hangi sorulara yanıt vermesi gerektiğini söyle, (3) kuralı hatırlat: her katılımcı önceki konuşmacının sözüne yanıt verecek, kanıtsız kesin hüküm yok. 3-4 kısa cümle.`
+          : `Gündem: ${question}${state.questionContext || ""}${buildSharedTranscriptContext()}\n\nTartışmayı derinleştir: (1) masadaki ÇELİŞKİLERİ tek tek görünür kıl, (2) tekrar eden argümanları kes, (3) kanıt boşluğu / doğrulanamaz iddiaları işaretle, (4) tartışmayı ilerletecek TEK bir derinleştirme sorusu sor. 4-5 kısa cümle; taraf tutma, süreç dışında yorum yapma.`);
 
       try {
         const finalText = await streamSeatCompletion({
@@ -2388,13 +2615,16 @@
       for (const s of secs) {
         const tLow = String(s.title || "").toLocaleLowerCase("tr-TR");
         const keySec = tLow.includes("önerilen ilk adım") || tLow.includes("başarı göstergesi");
-        html += `<div class="outcome-sec${keySec ? " outcome-sec-key" : ""}"><h4>${esc(s.title)}</h4>`;
-        if (s.items.length === 1 && !/[-•]/.test(s.items[0]) && s.items[0].length > 0) {
-          html += `<p>${esc(s.items[0])}</p>`;
+        const inner = (s.items.length === 1 && !/[-•]/.test(s.items[0]) && s.items[0].length > 0)
+          ? `<p>${esc(s.items[0])}</p>`
+          : `<ul>${s.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+        if (state.mode === "yakin") {
+          // Yakınlar: akordeon — ilk bölüm açık, gerisi kapalı
+          const isFirst = s === secs[0];
+          html += `<details class="outcome-sec${keySec ? " outcome-sec-key" : ""}"${isFirst ? " open" : ""}><summary class="cursor-pointer select-none"><h4 class="inline">${esc(s.title)}</h4></summary>${inner}</details>`;
         } else {
-          html += `<ul>${s.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+          html += `<div class="outcome-sec${keySec ? " outcome-sec-key" : ""}"><h4>${esc(s.title)}</h4>${inner}</div>`;
         }
-        html += `</div>`;
       }
       return html;
     }
@@ -2414,18 +2644,27 @@
       verdictBody.classList.remove("hidden");
       verdictBody.textContent = "Hakem tüm görüşleri süzüyor...";
 
-      const summaryPrompt = `Gündem: ${question}${state.questionContext || ""}\n\nMasadaki görüşme tutanağı:\n` +
-        state.transcript.map(t => `- ${t.speaker} (${t.role}): ${t.content}`).join("\n") +
-        `\n\nTartışmadan GEREKÇELİ bir değerlendirme çıkar. Kurallar:\n` +
-        `- Tam olarak şu Markdown başlıklarını kullan (başlıklar aynen yazılır):\n` +
-        `## ÖNE ÇIKAN ARGÜMANLAR\n## UZLAŞILAN NOKTALAR\n## GÖRÜŞ AYRILIKLARI\n## DOĞRULANMAMIŞ İDDİALAR\n## RİSKLER\n## EKSİK BİLGİLER\n## OLASI KARAR YOLLARI\n## ÖNERİLEN İLK ADIM\n## BAŞARI GÖSTERGESİ\n` +
-        `- Her bölümde 2-4 kısa madde (- ile). Yalnızca tutanakta geçenleri yaz; yeni iddia uydurma.\n` +
-        `- ÖNERİLEN İLK ADIM: en geç 48 saat içinde atılacak TEK somut adım (ne yapılacak, ne zaman). BAŞARI GÖSTERGESİ: 1-2 hafta içinde işe yaradığını nasıl anlarsın — ölçülebilir tek madde.\n` +
-        `- Etiketleme (Faz 7): OLASI KARAR YOLLARI ve RİSKLER maddelerinin sonuna şu etiketi ekle — [KAYNAK] (tutanakta dayanak var), [YORUM] (çıkarımdır), [VARSAYIM] (kanıtlanmamış varsayım).\n` +
-        `- Güncel faiz/enflasyon/döviz oranı uydurma; oran/kural mantığıyla konuş.\n` +
-        `- Tek kesin hüküm vermek zorunda değilsin; gerekliyse 'Bu bilgiyle kesin karar verilemez' de.\n` +
-        `- DOĞRULANMAMIŞ İDDİALAR bölümünde kanıtı olmayan her iddiayı açıkça işaretle.\n` +
-        `- Uzun düşünme yapma; düşünmeyi uzatmadan doğrudan bölümleri sırayla yaz, her maddeyi tek cümlede tut.`;
+      const summaryPrompt = state.mode === "yakin"
+        ? `Konu: ${question}${state.questionContext || ""}\n\nMasadaki konuşma tutanağı:\n` +
+          state.transcript.map(t => `- ${t.speaker} (${t.role}): ${t.content}`).join("\n") +
+          `\n\nBu bir Yakınlar Masası — analitik rapor değil, insani özet çıkar. Kurallar:\n` +
+          `- Tam olarak şu Markdown başlıklarını kullan (başlıklar aynen yazılır):\n` +
+          `## EN SERT TEPKİ KİMDEN GELDİ?\n## EN ŞEFKATLİ YAKLAŞIM\n## EN ÇOK YANLIŞ ANLAŞILAN NOKTA\n## MASADA SÖYLENMEYEN\n## MASANIN SONUÇ DUYGUSU\n` +
+          `- Her bölümde 1-3 kısa madde (- ile). Yalnızca tutanakta geçenleri yaz; yeni iddia uydurma.\n` +
+          `- Günlük, sıcak ve duygusal dil kullan; uzman jargonu, oran ve kanıt dili kullanma.\n` +
+          `- Uzun düşünme yapma; düşünmeyi uzatmadan doğrudan bölümleri sırayla yaz, her maddeyi tek cümlede tut.`
+        : `Gündem: ${question}${state.questionContext || ""}\n\nMasadaki görüşme tutanağı:\n` +
+          state.transcript.map(t => `- ${t.speaker} (${t.role}): ${t.content}`).join("\n") +
+          `\n\nTartışmadan GEREKÇELİ bir değerlendirme çıkar. Kurallar:\n` +
+          `- Tam olarak şu Markdown başlıklarını kullan (başlıklar aynen yazılır):\n` +
+          `## ÖNE ÇIKAN ARGÜMANLAR\n## UZLAŞILAN NOKTALAR\n## GÖRÜŞ AYRILIKLARI\n## DOĞRULANMAMIŞ İDDİALAR\n## RİSKLER\n## EKSİK BİLGİLER\n## OLASI KARAR YOLLARI\n## ÖNERİLEN İLK ADIM\n## BAŞARI GÖSTERGESİ\n` +
+          `- Her bölümde 2-4 kısa madde (- ile). Yalnızca tutanakta geçenleri yaz; yeni iddia uydurma.\n` +
+          `- ÖNERİLEN İLK ADIM: en geç 48 saat içinde atılacak TEK somut adım (ne yapılacak, ne zaman). BAŞARI GÖSTERGESİ: 1-2 hafta içinde işe yaradığını nasıl anlarsın — ölçülebilir tek madde.\n` +
+          `- Etiketleme (Faz 7): OLASI KARAR YOLLARI ve RİSKLER maddelerinin sonuna şu etiketi ekle — [KAYNAK] (tutanakta dayanak var), [YORUM] (çıkarımdır), [VARSAYIM] (kanıtlanmamış varsayım).\n` +
+          `- Güncel faiz/enflasyon/döviz oranı uydurma; oran/kural mantığıyla konuş.\n` +
+          `- Tek kesin hüküm vermek zorunda değilsin; gerekliyse 'Bu bilgiyle kesin karar verilemez' de.\n` +
+          `- DOĞRULANMAMIŞ İDDİALAR bölümünde kanıtı olmayan her iddiayı açıkça işaretle.\n` +
+          `- Uzun düşünme yapma; düşünmeyi uzatmadan doğrudan bölümleri sırayla yaz, her maddeyi tek cümlede tut.`;
 
       let finalSummaryPrompt = summaryPrompt;
       const ivList = state.interventions || [];
@@ -2462,7 +2701,8 @@
           verdictBody.textContent = "";
           verdictBody.classList.add("hidden");
           outcomeSections.innerHTML = structuredHtml;
-          document.getElementById("claimLegend").classList.remove("hidden");
+          // Yakınlar'da iddia etiketleri gizli (insani özet)
+          if (state.mode !== "yakin") document.getElementById("claimLegend").classList.remove("hidden");
           outcomeSections.classList.remove("hidden");
         } else {
           outcomeSections.classList.add("hidden");
@@ -2532,9 +2772,10 @@
       card.classList.remove("hidden");
     }
 
-    function validatePrimaryProviderDiversity() {
-      // Every model-backed chair in the live table, including moderator,
-      // neuro seat, custom participants, and final judge, must be distinct.
+    function providerDiversityInfo() {
+      // Bilgi amaçlı: koltukların sağlayıcı/model dağılımı.
+      // Tek sağlayıcı veya anahtarsız havuzla çalışmak serbesttir;
+      // çoklu sağlayıcı yalnızca öneridir, engel değildir.
       const requiredSeats = [...new Set(activeSeatsList().map(s => s.seat).concat("K"))];
       const assignments = requiredSeats.map(seat => {
         const personal = getPersonalSeatConfig(seat);
@@ -2546,13 +2787,17 @@
           label: status.provider_label || "bilinmiyor"
         };
       });
-      const providerIds = assignments.map(a => a.providerId);
-      const modelIds = assignments.map(a => a.model);
-      const valid = assignments.length >= 2
-        && assignments.every(a => a.providerId !== "unknown" && a.model && a.model !== "otomatik")
-        && new Set(providerIds).size === requiredSeats.length
-        && new Set(modelIds).size === requiredSeats.length;
-      return { valid, assignments };
+      const distinctProviders = new Set(assignments.map(a => a.providerId)).size;
+      const distinctModels = new Set(assignments.map(a => a.model)).size;
+      const keyless = assignments.every(a => a.providerId === "pollinations" || a.providerId === "unknown");
+      return {
+        assignments,
+        total: assignments.length,
+        distinctProviders,
+        distinctModels,
+        singleProvider: distinctProviders <= 1,
+        keyless
+      };
     }
 
     async function startDebate(rawQuestion) {
@@ -2564,18 +2809,12 @@
       }
       if (state.isRunning) return;
       if (!state.demo) {
-        const diversity = validatePrimaryProviderDiversity();
-        if (!diversity.valid) {
-          const distinctProviders = new Set(diversity.assignments.map(a => a.providerId)).size;
-          const catalogProviderCount = new Set(state.providersCatalog.map(p => p.id)).size;
-          const capacityNote = diversity.assignments.length > catalogProviderCount
-            ? ` Katalogda ${catalogProviderCount} sağlayıcı var; bazı isteğe bağlı koltukları kaldır veya katalog sağlayıcılarını genişlet.`
-            : "";
-          showToast(`Çoklu sağlayıcı şartı sağlanmadı: ${diversity.assignments.length} model koltuğunun her biri farklı sağlayıcı ve model kullanmalı. Şu an ${distinctProviders}/${diversity.assignments.length}.${capacityNote}`);
-          openProvidersModal();
-          const distinctTab = document.querySelector('.ptab-btn[data-ptab="seats"]');
-          if (distinctTab) distinctTab.click();
-          return;
+        // Tek sağlayıcı / anahtarsız havuz serbesttir; çoklu sağlayıcı öneridir.
+        const info = providerDiversityInfo();
+        if (info.keyless) {
+          showToast("Anahtarsız paylaşımlı havuzla başlıyorsun — çalışır. Kota dolarsa kendi anahtarını bağlayabilirsin.");
+        } else if (info.singleProvider) {
+          showToast("Tek sağlayıcıyla başlıyorsun — çalışır. Farklı sağlayıcılar daha çeşitli bakış açıları verebilir (öneri, zorunlu değil).");
         }
       }
 
@@ -3161,9 +3400,9 @@
     // =========================================================================
     const DEMO_CAST = [
       { key: "mod",   name: "Moderatör",                role: "Tartışma Operatörü",  color: "#0891b2", kind: "ai" },
-      { key: "plan",  name: "Güvenli Bölge Planlayıcı", role: "İstikrar & Temkin",   color: "#2563eb", kind: "ai" },
+      { key: "plan",  name: "Risk Uzmanı",              role: "Kriz & Kör Nokta",    color: "#2563eb", kind: "ai" },
       { key: "real",  name: "Sokaktaki Gerçekçi",       role: "Günlük Hayat Bütçesi", color: "#d97706", kind: "ai" },
-      { key: "crit",  name: "Karşı Görüş",              role: "Eleştirel Sorgulama", color: "#e11d48", kind: "ai" },
+      { key: "crit",  name: "Mali Müşavir",             role: "Rakam & Maliyet",     color: "#e11d48", kind: "ai" },
       { key: "user",  name: "Sen (Masa Başkanı)",       role: "İnsan · Operatör",    color: "#10b981", kind: "human" },
       { key: "neuro", name: "Nörodinamik Ajan",         role: "Kanıt & Öz Denetim",  color: "#7c3aed", kind: "ai" }
     ];
@@ -3171,7 +3410,7 @@
     const DEMO_SCRIPT = [
       {
         who: "mod",
-        text: "Gündem net: “Kendine ait bir hayat kurmak için mevcut düzenini bozmalı mısın?” Kurallar: her söz önceki söze yanıt verecek; kanıtsız kesin hüküm yok. İlk sözü Güvenli Bölge Planlayıcı açsın."
+        text: "Gündem net: “Kendine ait bir hayat kurmak için mevcut düzenini bozmalı mısın?” Kurallar: her söz önceki söze yanıt verecek; kanıtsız kesin hüküm yok. İlk sözü Risk Uzmanı açsın."
       },
       {
         who: "plan",
@@ -3179,7 +3418,7 @@
       },
       {
         who: "real",
-        reply: "↳ Güvenli Bölge Planlayıcı’nın “12 aylık tampon” tezine yanıt",
+        reply: "↳ Risk Uzmanı’nın “12 aylık tampon” tezine yanıt",
         text: "Güzel tez ama kimin 12 ayı? Kirası gelirinin yarısını yiyen biri için “düzeni bozma” demek, “düzen içinde erimeye devam et” demek. Düzen de pahalı, bozmak da; ikisinin gider tablosu masada yok."
       },
       {
@@ -3194,12 +3433,12 @@
       {
         who: "neuro",
         reply: "↳ Senin eklediğin “3 aylık nakit” bilgisine yanıt",
-        text: "“Düzeni bozanların çoğu batıyor” iddiasını doğrulayamıyorum — elimde kaynak yok; bunu kesin bilgi gibi işlemeyeceğim. Kendi “temkin önce” önerimi geri çekiyorum: 12 aylık tampon şartı, 3 aylık nakit gerçeğiyle çürüdü ve Planlayıcı bunu cevaplamadı. Yine de “hemen boz” da savunulamaz; doğru hamle önce geliri çeşitlendirmek, sonra düzeni bozmak olabilir."
+        text: "“Düzeni bozanların çoğu batıyor” iddiasını doğrulayamıyorum — elimde kaynak yok; bunu kesin bilgi gibi işlemeyeceğim. Kendi “temkin önce” önerimi geri çekiyorum: 12 aylık tampon şartı, 3 aylık nakit gerçeğiyle çürüdü ve Risk Uzmanı bunu cevaplamadı. Yine de “hemen boz” da savunulamaz; doğru hamle önce geliri çeşitlendirmek, sonra düzeni bozmak olabilir."
       },
       {
         who: "mod",
         reply: "↳ Masadaki çelişkileri görünür kılıyor",
-        text: "İki çelişki: (1) Planlayıcı 12 aylık tampon dedi, sen 3 aylık nakit verdin — Planlayıcı cevaplamadı. (2) Karşı Görüş “düzen senin mi” sorusuna yanıt beklemedi. Derinleştirme sorusu: Düzeni bozduğunda ilk 6 ayın giderini hangi kesin gelir karşılayacak?"
+        text: "İki çelişki: (1) Risk Uzmanı 12 aylık tampon dedi, sen 3 aylık nakit verdin — Risk Uzmanı cevaplamadı. (2) Mali Müşavir “düzen senin mi” sorusuna yanıt beklemedi. Derinleştirme sorusu: Düzeni bozduğunda ilk 6 ayın giderini hangi kesin gelir karşılayacak?"
       },
       {
         who: "real",
@@ -3377,6 +3616,22 @@
 
     document.getElementById("demoReplayBtn").addEventListener("click", () => playDemo());
 
+    function setDemoCollapsed(collapsed) {
+      const body = document.getElementById("demoBody");
+      const label = document.getElementById("demoToggleLabel");
+      if (!body) return;
+      body.classList.toggle("hidden", collapsed);
+      if (label) label.textContent = collapsed ? "Örneği göster" : "Örneği gizle";
+    }
+    document.getElementById("demoToggleBtn").addEventListener("click", () => {
+      const body = document.getElementById("demoBody");
+      setDemoCollapsed(body ? body.classList.contains("hidden") === false : false);
+    });
+    // Mobilde demo soru kutusunu itmesin: varsayılan kapalı
+    try {
+      if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) setDemoCollapsed(true);
+    } catch (_) {}
+
     document.getElementById("themeToggleBtn").addEventListener("click", () => {
       document.documentElement.classList.toggle("dark");
       try { localStorage.setItem("ym_theme", document.documentElement.classList.contains("dark") ? "dark" : "light"); } catch (_) {}
@@ -3394,6 +3649,10 @@
 
     document.getElementById("toggleExpertsBtn").addEventListener("click", () => {
       document.getElementById("expertsPanel").classList.toggle("hidden");
+    });
+
+    document.querySelectorAll(".mode-tab").forEach(btn => {
+      btn.addEventListener("click", () => setMode(btn.getAttribute("data-mode")));
     });
 
     function openProvidersModal() {
@@ -3683,6 +3942,7 @@
       customSeatModal.classList.remove("flex");
     }
     document.getElementById("addCustomSeatBtn").addEventListener("click", openCustomSeatModal);
+    document.getElementById("addCustomSeatBtnTop").addEventListener("click", openCustomSeatModal);
     document.getElementById("closeCustomSeatBtn").addEventListener("click", closeCustomSeatModal);
     document.getElementById("csCancelBtn").addEventListener("click", closeCustomSeatModal);
     customSeatModal.addEventListener("click", e => {
@@ -3841,6 +4101,8 @@
     }
 
     // Başlat
+    state.mode = loadMode();
+    if (state.mode === "yakin") state.disabledSeats.add("F");
     prefillFromUrl();
     loadInitialData();
     playDemo();
