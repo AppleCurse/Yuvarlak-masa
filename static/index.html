@@ -197,6 +197,29 @@
     /* Ana vitrin bandı */
     .vitrin-banner { margin: 0; border-bottom: 1px solid rgba(232,180,90,.16); }
     .vitrin-banner img { display: block; width: 100%; height: clamp(170px, 30vw, 320px); object-fit: cover; object-position: center 36%; }
+    .demo-body-stack { display: flex; flex-direction: column; gap: 12px; }
+    .demo-body-stack.hidden { display: none; }
+    .demo-visual-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 0 16px; }
+    .demo-visual-heading .stage-panel-title { margin: 0; color: #c6a66d; }
+    .demo-visual-hint, .demo-visual-disclaimer { font-size: 10px; color: #7d8496; line-height: 1.45; }
+    .demo-visuals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 16px; }
+    .demo-visual-card { min-width: 0; margin: 0; overflow: hidden; border: 1px solid rgba(232,180,90,.16); border-radius: 16px; background: rgba(255,255,255,.035); }
+    .demo-visual-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+    .demo-visual-card figcaption { padding: 7px 10px 8px; color: #aeb5c4; font-size: 10px; line-height: 1.35; }
+    .demo-visual-disclaimer { margin: -4px 16px 0; }
+    .live-demo-callout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; margin: 0 16px 14px; padding: 14px; border: 1px solid rgba(45,212,191,.24); border-radius: 16px; background: linear-gradient(110deg, rgba(13,148,136,.12), rgba(232,180,90,.06)); }
+    .live-demo-kicker { color: #6ee7b7; font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+    .live-demo-question { margin-top: 5px; color: #f4efe6; font-size: clamp(12px, 1.3vw, 14px); font-weight: 700; line-height: 1.5; }
+    .live-demo-note { margin-top: 5px; max-width: 82ch; color: #8b93a7; font-size: 10px; line-height: 1.45; }
+    .live-demo-btn { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 8px; padding: 11px 14px; border: 1px solid rgba(110,231,183,.35); border-radius: 12px; background: rgba(16,185,129,.16); color: #a7f3d0; font-size: 12px; font-weight: 800; transition: background .15s, transform .15s; }
+    .live-demo-btn:hover { background: rgba(16,185,129,.24); transform: translateY(-1px); }
+    .live-demo-btn:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+    @media (max-width: 640px) {
+      .demo-visuals { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+      .demo-visual-card { flex: 0 0 min(86vw, 440px); scroll-snap-align: start; }
+      .live-demo-callout { grid-template-columns: 1fr; margin-inline: 12px; }
+      .live-demo-btn { width: 100%; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased min-h-screen transition-colors duration-200">
@@ -256,43 +279,73 @@
             <span class="demo-badge">DEMO · ÖRNEK AKIŞ</span>
             <span class="text-[11px] font-semibold text-amber-200/80">Yuvarlak Masa iş başında</span>
           </div>
-          <span class="text-[10px] font-bold tracking-widest uppercase text-slate-500">Muhakeme Masası</span>
+          <span class="text-[10px] font-bold tracking-widest uppercase text-slate-500">Fikir &amp; Dünya Görüşü</span>
         </div>
-        <h1 class="stage-title mt-3">Farklı zihinler aynı masada karşılaşıyor</h1>
-        <p class="stage-topic mt-1.5">“Kendine ait bir hayat kurmak için mevcut düzenini bozmalı mısın?”</p>
+        <h1 class="stage-title mt-3">Yaratılış sorusu, farklı zihinlerin masasında</h1>
+        <p class="stage-topic mt-1.5">“Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?”</p>
         <p class="stage-honesty mt-2">
-          Bu diyalog <strong class="text-amber-200/90">önceden yazılmış bir demo örneğidir</strong> — canlı model içermez, arşive yazılmaz.
-          Aşağıdaki “Kendi konunu masaya koy” ile gerçek tartışma başlatırsın; katılımcılar o zaman gerçek model yanıtlarıyla konuşur.
+          Bu diyalog <strong class="text-amber-200/90">önceden yazılmış bir demo örneğidir</strong> — canlı model içermez ve arşive yazılmaz.
+          Görseller ile konuşmacılar temsildir; gerçek dinî toplulukları veya âlimleri temsil etmez. “Kendi konunu masaya koy” ile gerçek tartışma başlatabilirsin.
         </p>
       </div>
 
-      <div class="stage-grid" id="demoBody">
-        <!-- Katılımcı rayı -->
-        <aside class="stage-panel" id="demoSeatRail">
-          <div class="stage-panel-title">Masadakiler</div>
-          <!-- JS DEMO_CAST ile doldurur -->
-        </aside>
+      <section class="live-demo-callout" role="group" aria-labelledby="liveDemoTitle">
+        <div>
+          <p id="liveDemoTitle" class="live-demo-kicker">İKİNCİ SORU · GERÇEK MODEL YANITLARI</p>
+          <p id="liveDemoQuestionText" class="live-demo-question">İnsanlığın ilk neslinin nasıl çoğaldığı konusunda görüşünüz nedir? Kardeş evliliğinin yasak olduğu bir düzende, başlangıcın bu şekilde olması sizce bir çelişki oluşturmuyor mu?</p>
+          <p class="live-demo-note">Düğmeye basınca Fikir &amp; Dünya Görüşü masasında gerçek model çağrısı yapılır. Kendi sağlayıcı anahtarın veya kullanılabilir paylaşımlı havuz gerekir; kota/ücret koşulları geçerlidir. Arşiv açıksa oturum kaydedilir; sayfa açılışında model isteği gönderilmez. Yanıtlar bağımsız doğrulama değildir.</p>
+        </div>
+        <button id="liveTheologyDemoBtn" type="button" class="live-demo-btn">
+          Bu soruyu canlı masaya sor <span aria-hidden="true">↗</span>
+        </button>
+      </section>
 
-        <!-- Tartışma akışı -->
-        <div class="stage-panel stage-transcript" id="demoTranscript" aria-live="polite"></div>
-
-        <!-- Çıktı (akış sonunda açılır) -->
-        <aside class="stage-panel" id="demoOutcomePanel">
-          <div class="stage-panel-title">Masanın Çıktısı · Demo</div>
-          <div id="demoOutcome" class="hidden">
-            <div class="demo-outcome-body" id="demoOutcomeBody"></div>
-            <p class="text-[10px] text-slate-500 leading-snug mt-3 pt-2 border-t border-white/10">
-              Demo çıktısı örnektir. Gerçek oturumlarda bu panel, tartışmadan üretilen gerekçeli değerlendirmedir.
-              Bu bir yatırım, hukuk veya psikoloji tavsiyesi değildir; senin kararındır.
-            </p>
-            <p class="text-[10px] text-slate-500 leading-snug mt-1.5">
-              Gerçek tartışmada yazdıkların seçtiğin yapay zekâ hizmetlerine gider; arşivle seçeneğini açmadıksan sunucuya kaydedilmez.
-            </p>
+      <div id="demoBody" class="demo-body-stack">
+        <section class="demo-visual-block" aria-labelledby="demoVisualHeading">
+          <div class="demo-visual-heading">
+            <h2 id="demoVisualHeading" class="stage-panel-title">Fikir &amp; Dünya Görüşü · demo sahnesi</h2>
+            <span class="demo-visual-hint">İki sahne · telefonda yana kaydır</span>
           </div>
-          <p id="demoOutcomePending" class="text-xs text-slate-500 leading-relaxed">
-            Tartışma sürerken katılımcıların iddiaları, çelişkileri ve kanıt boşlukları burada birikecek…
-          </p>
-        </aside>
+          <div class="demo-visuals no-scrollbar">
+            <figure class="demo-visual-card">
+              <img src="/static/assets/demo-yaratici-yuvarlak-masa.jpg" alt="Kitaplıklı, görkemli bir salonda farklı dinî gelenekleri simgeleyen kişilerin Yuvarlak Masa çevresinde konuştuğu temsili sahne." loading="lazy" decoding="async" />
+              <figcaption>Yuvarlak Masa · farklı geleneklerden bakışlar</figcaption>
+            </figure>
+            <figure class="demo-visual-card">
+              <img src="/static/assets/demo-yaratici-kendi-masani-kur.jpg" alt="Taş salonda farklı dinî gelenekleri simgeleyen kişilerin yuvarlak masa çevresinde olduğu, önde Sen Araya Gir koltuğunun bulunduğu temsili sahne." loading="lazy" decoding="async" />
+              <figcaption>Kendi Masanı Kur · Sen araya gir</figcaption>
+            </figure>
+          </div>
+          <p class="demo-visual-disclaimer">Görseller ve konuşmacılar temsildir; gerçek dinî kişi, kurum veya toplulukları temsil etmez.</p>
+        </section>
+
+        <div class="stage-grid">
+          <!-- Katılımcı rayı -->
+          <aside class="stage-panel" id="demoSeatRail">
+            <div class="stage-panel-title">Masadakiler</div>
+            <!-- JS DEMO_CAST ile doldurur -->
+          </aside>
+
+          <!-- Tartışma akışı -->
+          <div class="stage-panel stage-transcript" id="demoTranscript" aria-live="polite"></div>
+
+          <!-- Çıktı (akış sonunda açılır) -->
+          <aside class="stage-panel" id="demoOutcomePanel">
+            <div class="stage-panel-title">Masanın Çıktısı · Demo</div>
+            <div id="demoOutcome" class="hidden">
+              <div class="demo-outcome-body" id="demoOutcomeBody"></div>
+              <p class="text-[10px] text-slate-500 leading-snug mt-3 pt-2 border-t border-white/10">
+                Demo çıktısı temsili bir sentezdir; dinî hüküm veya herhangi bir geleneğin kesin görüşü değildir.
+              </p>
+              <p class="text-[10px] text-slate-500 leading-snug mt-1.5">
+                Gerçek tartışmada yazdıkların seçtiğin yapay zekâ hizmetlerine gider; arşivle seçeneğini açmadıksan sunucuya kaydedilmez.
+              </p>
+            </div>
+            <p id="demoOutcomePending" class="text-xs text-slate-500 leading-relaxed">
+              Tartışma sürerken katılımcıların iddiaları, çelişkileri ve açık kalan sorular burada birikecek…
+            </p>
+          </aside>
+        </div>
       </div>
 
       <div class="stage-cta">
@@ -3399,71 +3452,72 @@
     // arşive YAZMAZ). Ürünün gerçek davranışını göstermek için oynatılır.
     // =========================================================================
     const DEMO_CAST = [
-      { key: "mod",   name: "Moderatör",                role: "Tartışma Operatörü",  color: "#0891b2", kind: "ai" },
-      { key: "plan",  name: "Risk Uzmanı",              role: "Kriz & Kör Nokta",    color: "#2563eb", kind: "ai" },
-      { key: "real",  name: "Sokaktaki Gerçekçi",       role: "Günlük Hayat Bütçesi", color: "#d97706", kind: "ai" },
-      { key: "crit",  name: "Mali Müşavir",             role: "Rakam & Maliyet",     color: "#e11d48", kind: "ai" },
-      { key: "user",  name: "Sen (Masa Başkanı)",       role: "İnsan · Operatör",    color: "#10b981", kind: "human" },
-      { key: "neuro", name: "Nörodinamik Ajan",         role: "Kanıt & Öz Denetim",  color: "#7c3aed", kind: "ai" }
+      { key: "mod",        name: "Moderatör",             role: "Fikir & Dünya Görüşü",          color: "#0891b2", kind: "ai" },
+      { key: "islam",      name: "İslam Düşüncesi",       role: "Kelâm · hikmet ve kulluk",      color: "#2563eb", kind: "ai" },
+      { key: "christian",  name: "Hristiyan Teolojisi",   role: "Sevgi · armağan ve özgürlük",   color: "#e11d48", kind: "ai" },
+      { key: "buddhist",   name: "Budist Perspektif",    role: "Koşulluluk · arzu ve merhamet", color: "#a855f7", kind: "ai" },
+      { key: "philosophy", name: "Felsefi Bakış",         role: "Amaç · gerekçe · adalet",       color: "#06b6d4", kind: "ai" },
+      { key: "user",       name: "Sen (Masa Başkanı)",   role: "Örnek katılımcı müdahalesi",    color: "#10b981", kind: "human" },
+      { key: "jewish",     name: "Yahudi Düşüncesi",     role: "Yaratılış · ilişki ve sorumluluk", color: "#d97706", kind: "ai" }
     ];
 
     const DEMO_SCRIPT = [
       {
         who: "mod",
-        text: "Gündem net: “Kendine ait bir hayat kurmak için mevcut düzenini bozmalı mısın?” Kurallar: her söz önceki söze yanıt verecek; kanıtsız kesin hüküm yok. İlk sözü Risk Uzmanı açsın."
+        text: "Gündem: “Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?” İhtiyaç, amaç ve yaratmanın ahlaki gerekçesi aynı soru değil. Bu sesler farklı geleneklerin temsili bakışları; son söz değil. İlk söz İslam düşüncesi bakışında."
       },
       {
-        who: "plan",
-        text: "Önce bozma. 12 aylık gider tamponu kur, borcu kapat, sonra karar ver. Düzeni bir gecede bozanların çoğu ilk 6 ay içinde geri dönmek zorunda kalıyor — istikrar bir tercih değil, sigortadır."
+        who: "islam",
+        text: "İslam düşüncesindeki yaygın teolojik açıklamalardan biri şu: yaratma, Tanrı'nın bir ihtiyacını gidermek için değil; irade ve hikmetle gerçekleşir. Kulluk ve iyiliğe yöneliş insan için amaç olarak anlatılır. Bu, Allah'ın insana muhtaç olduğu anlamına gelmez."
       },
       {
-        who: "real",
-        reply: "↳ Risk Uzmanı’nın “12 aylık tampon” tezine yanıt",
-        text: "Güzel tez ama kimin 12 ayı? Kirası gelirinin yarısını yiyen biri için “düzeni bozma” demek, “düzen içinde erimeye devam et” demek. Düzen de pahalı, bozmak da; ikisinin gider tablosu masada yok."
+        who: "christian",
+        reply: "↳ İslam düşüncesindeki “ihtiyaç değil, hikmet” ayrımına yanıt",
+        text: "Hristiyan teolojisindeki kimi yorumlarda yaratma, eksiklikten değil sevginin özgür armağanından söz eder. Ama “armağan” demek, savaş, hastalık ve adaletsizliğin neden var olduğunu açıklamış olmaz; bu itiraz masada duruyor."
       },
       {
-        who: "crit",
-        text: "İkiniz de aynı varsayımı paylaşıyorsunuz: ne istediğini biliyorsun. Halbuki asıl soru şu — mevcut düzen senin düzenin mi, sana dayatılan mı? Bu cevaplanmadan hiçbir tablo tutmaz."
+        who: "buddhist",
+        reply: "↳ Masadaki yaratıcı varsayımına itiraz",
+        text: "Pek çok Budist öğreti, dünyayı tek bir yaratıcı iradeyle açıklamak yerine nedenler ve koşullar üzerinden düşünür. Bu yüzden “Yaratıcı neden yarattı?” sorusu bu çerçevede aynı biçimde kurulmaz; bu, diğer inançların yanlışlandığını kanıtlamaz."
+      },
+      {
+        who: "philosophy",
+        reply: "↳ Budist bakışın soruyu yeniden kurmasına yanıt",
+        text: "Masadaki “neden”i ayıralım: yaratmanın sebebi, amacı ve ahlaki gerekçesi. Budist itirazdan sonra önceki genellemeyi geri çekiyorum: her gelenek “yaratılış”ı aynı varsayımla konuşmuyor. Yaratıcının niyetini deneysel olarak doğrulayamıyorum; ama açıklamaların varsayımlarını tartışabiliriz."
       },
       {
         who: "user",
-        reply: "↳ Tartışmaya yeni bilgi ekliyorsun",
-        text: "Ek bilgi: elimde yalnızca 3 aylık nakit var ve iş sözleşmem 3 ay süreli. Bu bilgiyle kimin tezi güçleniyor, kimin zayıflıyor?"
+        reply: "↳ Masaya ahlaki bir itiraz ekliyorsun",
+        text: "Yaratılmayı seçmediysek, ağır acı yaşayan biri için “sevgi” veya “imtihan” açıklaması ne kadar ikna edici? Bu yanıt acıyı mı açıklıyor, yoksa ona sonradan anlam mı veriyor?"
       },
       {
-        who: "neuro",
-        reply: "↳ Senin eklediğin “3 aylık nakit” bilgisine yanıt",
-        text: "“Düzeni bozanların çoğu batıyor” iddiasını doğrulayamıyorum — elimde kaynak yok; bunu kesin bilgi gibi işlemeyeceğim. Kendi “temkin önce” önerimi geri çekiyorum: 12 aylık tampon şartı, 3 aylık nakit gerçeğiyle çürüdü ve Risk Uzmanı bunu cevaplamadı. Yine de “hemen boz” da savunulamaz; doğru hamle önce geliri çeşitlendirmek, sonra düzeni bozmak olabilir."
+        who: "jewish",
+        reply: "↳ “Acı ve adalet” itirazına yanıt",
+        text: "Yahudi düşüncesindeki kimi yorumlar yaratılışı ilişki, ahit ve sorumlulukla birlikte ele alır: insanın yapacağı iyilik önemlidir. Ama sorumluluğa çağrı, acı çeken kişinin neden acı çektiğini tek başına açıklamaz; teodise sorusu açık kalır."
       },
       {
         who: "mod",
-        reply: "↳ Masadaki çelişkileri görünür kılıyor",
-        text: "İki çelişki: (1) Risk Uzmanı 12 aylık tampon dedi, sen 3 aylık nakit verdin — Risk Uzmanı cevaplamadı. (2) Mali Müşavir “düzen senin mi” sorusuna yanıt beklemedi. Derinleştirme sorusu: Düzeni bozduğunda ilk 6 ayın giderini hangi kesin gelir karşılayacak?"
-      },
-      {
-        who: "real",
-        reply: "↳ Moderatörün derinleştirme sorusuna yanıt",
-        text: "Kesin gelir yok; 3 aylık sözleşmem var. “Boz” diyorum ama kendime bile tamponum yok — bu itiraf tezimi zayıflatıyor. Belki de tartışma “bozma/bozma” değil, “önce geliri çeşitlendir” eksenine kaymalı."
+        reply: "↳ Masadaki benzerlikleri ve açık ayrımları topluyor",
+        text: "Tek bir ortak yanıt çıkmadı. Bazı teistik açıklamalar yaratmayı ihtiyaç değil, hikmet ya da sevgi olarak yorumladı; Budist bakış yaratıcı varsayımını baştan sorguladı. Amaç yanıtı, acı ve adalet itirazını kapatmıyor. Açık soru: “Neden yaratıldı?” mı, “Acı varken yaratmak adil mi?”"
       }
     ];
 
-    const DEMO_OUTCOME = `## ÖNE ÇIKAN ARGÜMANLAR
-- Temkin: 12 aylık tampon bir güvenlik şartı olarak sunuldu, ama masaya gider tablosu gelmedi.
-- Gerçekçilik: “Düzen içinde erime” maliyeti ilk kez düzene karşı bir argüman olarak kondu.
-- Eleştirel açı: “Ne istediğini biliyor musun?” sorusu hiçbir tarafça cevaplanmadı.
-## UZLAŞILAN NOKTALAR
-- Mevcut gider tablosu olmadan iki tarafın da kesin hüküm vermesi zayıf.
-- Hemen, hazırlıksız bir bozuculuk herkesçe riskli bulundu.
-## GÖRÜŞ AYRILIKLARI
-- “Önce tampon” ile “düzen zaten pahalı” arasında sayısal uzlaşma yok.
-## DOĞRULANMAMIŞ İDDİALAR
-- “Düzeni bozanların çoğu batıyor” — kaynak sunulmadı, ajan tarafından doğrulanamaz işaretlendi.
-## EKSİK BİLGİLER
-- Aylık gider tablosu, kesin gelir garantisi ve 3 ay sonrası iş güvencesi.
-## OLASI KARAR YOLLARI
-- Seçenek A: Önce geliri çeşitlendir, düzeni bozma; 6 ay sonra yeniden oyala.
-- Seçenek B: Küçük bir pilot bozuculuk (yan gelir/proje) ile test et, tamponu paralel kur.
-- Bu bilgiyle kesin karar verilemez; eksik bilgiler tamamlanmadan taraf olunmaz.`;
+    const DEMO_OUTCOME = `## SORUNUN ÜÇ KATMANI
+- Yaratıcının bir şeye ihtiyaç duyup duymadığı, yaratmanın amacı ve yaratmanın ahlaki gerekçesi birbirinden ayrı sorulardır.
+## TEMSİLİ YAKLAŞIMLAR
+- İslam ve Hristiyanlık içindeki bazı teolojik açıklamalar yaratmayı sırasıyla hikmet/irade ya da sevgi/armağan çerçevesinde yorumlar.
+- Yahudi düşüncesindeki kimi yorumlar ilişki ve sorumluluğu öne çıkarır; pek çok Budist yaklaşım ise tek bir yaratıcı varsayımıyla başlamaz.
+## ORTAK ZEMİN
+- Bir yaratma amacı öne sürmek, tek başına Tanrı'nın bir ihtiyacı olduğunu göstermez.
+- Hiçbir konuşmacı acı ve adalet itirazının kapandığını göstermedi.
+## AÇIK AYRIMLAR
+- Yaratıcı fikri ve yaratılışın anlamı konusunda geleneklerin başlangıç varsayımları aynı değildir.
+- “Hikmet”, “sevgi”, “sorumluluk” ve “koşulluluk” aynı türden açıklamalar değildir.
+## DOĞRULANAMAYAN NOKTA
+- Yaratıcının niyeti deneysel olarak ölçülebilen bir iddia değildir; bu demo inançları kanıtlamaz veya çürütmez.
+## AÇIK KALAN SORU
+- “Neden yaratıldı?” sorusundan ayrı olarak, “Acı varken yaratmak adil mi?” sorusu nasıl yanıtlanır?
+- Bu metin temsilî bir tartışma örneğidir; herhangi bir geleneğin kesin veya ortak hükmü değildir.`;
 
     let demoRunId = 0;
 
@@ -3534,7 +3588,7 @@
             <span class="turn-name">${escapeHtml(cast.name)}</span>
             <span class="turn-role">${escapeHtml(cast.role)}</span>
             ${cast.kind === "human"
-              ? `<span class="chip-human">İNSAN</span>`
+              ? `<span class="chip-human" title="Bu masa başkanı repliği de önceden yazılmış demo örneğidir">ÖRNEK KATILIMCI</span>`
               : `<span class="chip-yz" title="Yapay zekâ karakteri — gerçek bir insan canlı olarak konuşmuyor">YZ KARAKTER</span>`}
             <span class="chip-demo">DEMO</span>
           </div>
@@ -3615,6 +3669,23 @@
     });
 
     document.getElementById("demoReplayBtn").addEventListener("click", () => playDemo());
+    document.getElementById("liveTheologyDemoBtn").addEventListener("click", () => {
+      if (state.isRunning) {
+        showToast("Önce süren tartışmayı bitir veya durdur.");
+        return;
+      }
+      const question = document.getElementById("liveDemoQuestionText").textContent.trim();
+      if (!question) return;
+      demoRunId += 1; // Gizli paneldeki önceden yazılmış animasyonu durdur.
+      // Canlı demo: açık kullanıcı tıklamasıyla Fikir & Dünya Görüşü masasında gerçek model çağrısı.
+      state.tableId = "fikir";
+      state.disabledSeats.clear();
+      setMode("uzman");
+      const input = document.getElementById("questionInput");
+      input.value = question;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      startDebate(question);
+    });
 
     function setDemoCollapsed(collapsed) {
       const body = document.getElementById("demoBody");

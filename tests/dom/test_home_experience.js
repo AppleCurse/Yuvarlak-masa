@@ -104,21 +104,28 @@ async function runDebate(d, w, question) {
   await sleep(400);
   const demoCalls = posts.filter(p => p.url.includes("/api/chat") || p.url.includes("/api/session"));
   assert(d.querySelectorAll("#demoTranscript .demo-turn").length === 8, "1 demo: 8 örnek söz oynar");
-  assert(d.querySelectorAll("#demoSeatRail .rail-item").length === 6, "2 demo: 6 katılımcı rayda");
+  assert(d.querySelectorAll("#demoSeatRail .rail-item").length === 7, "2 demo: 7 temsilî katılımcı rayda");
   assert(!d.getElementById("landingStage").classList.contains("hidden"), "3 demo: sahne görünür");
   assert(d.getElementById("landingStage").textContent.includes("önceden yazılmış bir demo"), "4 demo: dürüstlük notu ekranda");
   assert(d.querySelectorAll("#demoTranscript .chip-demo").length === 8, "5 demo: her sözde DEMO rozeti");
   assert(d.querySelectorAll("#demoTranscript .chip-yz").length >= 7, "6 demo: YZ karakter etiketleri var");
-  assert(d.querySelectorAll("#demoTranscript .chip-human").length === 1, "7 demo: insan koltuğu İNSAN etiketli");
+  assert(d.querySelectorAll("#demoTranscript .chip-human").length === 1, "7 demo: örnek masa başkanı katılımcı olarak etiketli");
   assert(demoCalls.length === 0, "8 demo: servise/arşive 0 çağrı (sahte canlı akış yok)");
   assert(!d.getElementById("demoOutcome").classList.contains("hidden"), "9 demo: çıktı paneli açılır");
   assert(d.querySelectorAll("#demoOutcomeBody .outcome-sec").length >= 5, "10 demo: çıktı gerekçeli bölümlere ayrılmış");
   const railNames = [...d.querySelectorAll("#demoSeatRail .rail-name")].map(e => e.textContent);
-  assert(new Set(railNames).size === 6, "11 demo: katılımcı isimleri benzersiz");
+  assert(new Set(railNames).size === 7, "11 demo: katılımcı isimleri benzersiz");
   const demoBodies = [...d.querySelectorAll("#demoTranscript .turn-body")].map(e => e.textContent);
   assert(demoBodies.some(t => t.includes("doğrulayamıyorum")), "12 demo: ajan doğrulayamadığını açıkça söyler");
   assert(demoBodies.some(t => t.includes("geri çekiyorum")), "13 demo: ajan fikrini gerekçeyle değiştirir");
   assert(d.querySelectorAll("#demoTranscript .reply-mark").length >= 4, "14 demo: sözler birbirine yanıt bağlantılarıyla bağlı");
+  const demoQuestion = "Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?";
+  assert(d.getElementById("landingStage").textContent.includes(demoQuestion), "D1 demo: kullanıcı sorusu başlıkta aynen yer alır");
+  const liveQuestion = "İnsanlığın ilk neslinin nasıl çoğaldığı konusunda görüşünüz nedir? Kardeş evliliğinin yasak olduğu bir düzende, başlangıcın bu şekilde olması sizce bir çelişki oluşturmuyor mu?";
+  assert(d.getElementById("liveDemoQuestionText").textContent.includes(liveQuestion), "D2 demo: ikinci soru canlı demo çağrısında aynen yer alır");
+  const demoImages = [...d.querySelectorAll("#demoBody .demo-visuals img")];
+  assert(demoImages.length === 2, "D3 demo: iki yüklenen görsel demo sahnesinde gösterilir");
+  assert(demoImages.every(img => fs.existsSync(path.join(REPO, img.getAttribute("src").slice(1)))), "D4 demo: iki görselin yerel varlık dosyaları mevcut");
 
   // ── 2) 3 ADIM RAYI ──
   const steps = d.querySelectorAll("#firstRunSteps .step-card");
@@ -375,6 +382,20 @@ async function runDebate(d, w, question) {
   await sleep(120);
   const delPosts = posts.filter(p => p.url.includes("/api/data/my"));
   assert(delPosts.length === 1 && delPosts[0].headers && delPosts[0].headers["X-Owner-Token"], "F7-5 veri silme sahiplik anahtarıyla gitti");
+
+  // Canlı demo: kullanıcı düğmeye basınca gerçek sohbet uçlarına gider; sayfa açılışı tek başına çağrı yapmaz.
+  const liveDom = makeDom();
+  await sleep(400);
+  const liveD = liveDom.window.document;
+  posts.length = 0;
+  liveD.getElementById("liveTheologyDemoBtn").click();
+  await sleep(2500);
+  const liveCalls = posts.filter(p => p.url.includes("/api/chat/stream"));
+  const livePayloads = JSON.stringify(liveCalls.map(p => p.body && p.body.messages || []));
+  assert(liveCalls.length > 0 && livePayloads.includes(liveQuestion), "D5 canlı demo: tıklama soruyu gerçek model uçlarına gönderir");
+  assert(liveD.getElementById("activeTableBadge").textContent === "Fikir & Dünya Görüşü", "D6 canlı demo: uygun masa seçilir");
+  assert(liveD.getElementById("messagesContainer").textContent.includes("MOCK"), "D7 canlı demo: dönen model yanıtı tartışma alanında görünür");
+  liveDom.window.close();
 
   console.log(`\nSONUÇ: ${pass} YEŞİL / ${fail} KIRMIZI`);
   process.exit(fail ? 1 : 0);
