@@ -28,13 +28,12 @@ Masada dört unsur var:
 
 ## 👁️ Ziyaretçi ne görüyor? (ana sayfa — `/`)
 
-1. **Demo sahnesi** — Sayfa açılır açılmaz “Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?” sorusuyla 8 örnek söz oynar; iki temsili görsel, DEMO / YZ KARAKTER / ÖRNEK KATILIMCI etiketleri görünür. Bu **önceden yazılmış örnek metindir, canlı model değildir, hiçbir yere yazılmaz**; konuşmacılar gerçek dinî temsilcileri veya âlimleri temsil etmez. İkinci soru için **“Bu soruyu canlı masaya sor”** düğmesi, Fikir & Dünya Görüşü masasında gerçek model çağrısını yalnızca tıklanınca başlatır; kendi sağlayıcı anahtarın veya kullanılabilir paylaşımlı havuz gerekir, kota/ücret koşulları ve arşiv tercihi geçerlidir; sayfa açılışında model çağrısı yapılmaz. Mobilde örnek akış varsayılan kapalı gelir; başlıktan açılıp kapatılabilir.
-2. **3 adım** — Konunu belirle → Masanı kur → Tartıştır & müdahale et.
-3. **Kendi konunu yaz** — Soru kartına yazarsın veya hazır senaryolardan seçersin. Mod sekmeleri: **Yakınlar** (Anne, Baba, Kardeş, Sevgili, Patron, Yakın Arkadaş şablon çipleri; en az 2, en fazla 4) ve **Uzmanlar** (6 masa).
-4. **Masayı kur** — Önerilen katılımcıları açıp kapatabilir, **"+ Kendi katılımcını ekle"** ile ad/rol/tanım yazıp G veya H koltuğuna oturtabilirsin (istersen YZ mimarıyla doldurursun — tanım varsayılan olarak **yalnızca senin tarayıcında** kalır).
-5. **Tartışmayı izle ve müdahale et** — Her söz önceki söze bağlanır; yapışkan **"Sen Araya Gir"** çubuğundan istediğin an yazabilir, bir koltuğa sorabilir, tur sürdürabilir, karar özetini yenileyebilirsin. Yakınlar'da hızlı tepkiler ("Herkes duygusunu söylesin", "Birbirinize yanıt verin") eklenir.
-6. **Gerekçeli çıktı** — Uzmanlar'da 9 başlıklı değerlendirme: öne çıkan argümanlar, uzlaşılan noktalar, görüş ayrılıkları, **doğrulanamamış iddialar**, riskler, eksik bilgiler, olası karar yolları — ve gerektiğinde açık açık **"bu bilgiyle kesin karar verilemez"** der. Yakınlar'da insani özet (En sert tepki kimden geldi? En şefkatli yaklaşım? …) akordeonla okunur.
-7. **Geçmiş** — Görüşmelerin varsayılan olarak **yalnızca bu tarayıcında** saklanır.
+1. **İlk kullanım** — Sayfa konu yazımı, masa kurulumu ve tartışmayı üç kısa adımda anlatır; açılışta model çağrısı yapılmaz.
+2. **Kendi konunu yaz** — Soru kartına yazarsın veya hazır senaryolardan seçersin. Mod sekmeleri: **Yakınlar** (Anne, Baba, Kardeş, Sevgili, Patron, Yakın Arkadaş şablon çipleri; en az 2, en fazla 4) ve **Uzmanlar** (6 masa).
+3. **Masayı kur** — Hazır katılımcılarla başlayabilir veya **“Boş masa kur”** ile hepsini tek seferde kaldırabilirsin. **“+ Kendi katılımcını ekle”** ile en fazla üç kişiyi (G/H/I) ad ve kısa rolle tanımla; bu tanımlar varsayılan olarak **yalnızca senin tarayıcında** kalır.
+4. **Tartışmayı izle ve müdahale et** — Her söz önceki söze bağlanır; yapışkan **"Sen Araya Gir"** çubuğundan istediğin an yazabilir, bir koltuğa sorabilir, tur sürdürabilir, karar özetini yenileyebilirsin. Yakınlar'da hızlı tepkiler ("Herkes duygusunu söylesin", "Birbirinize yanıt verin") eklenir.
+5. **Gerekçeli çıktı** — Uzmanlar'da 9 başlıklı değerlendirme: öne çıkan argümanlar, uzlaşılan noktalar, görüş ayrılıkları, **doğrulanamamış iddialar**, riskler, eksik bilgiler, olası karar yolları — ve gerektiğinde açık açık **"bu bilgiyle kesin karar verilemez"** der. Yakınlar'da insani özet (En sert tepki kimden geldi? En şefkatli yaklaşım? …) akordeonla okunur.
+6. **Geçmiş** — Görüşmelerin varsayılan olarak **yalnızca bu tarayıcında** saklanır.
 
 Ayrıca: **Kör Jüri** sekmesi (modeller birbirini görmeden aynı soruya yanıt verir, hakem kimliksiz değerlendirir) ve eski tam konsol **`/classic`** (kapsamlı klasik arayüz — arşiv uçları eskisi gibi token'sız çalışır).
 
@@ -61,8 +60,7 @@ Ayrıca: **Kör Jüri** sekmesi (modeller birbirini görmeden aynı soruya yanı
 | Şey | Statü |
 |---|---|
 | Canlı tartışmadaki model yanıtları | **Gerçek model çağrısı** (sunucu havuzu veya senin anahtarın). Yine de model sözüdür, kanıt değildir. |
-| Demo sahnesi | **Örnek metin** — yaratılış sorusu, iki temsili görsel, canlı model değil, arşive yazılmaz; her sözde DEMO rozeti taşır. |
-| Canlı demo (ikinci soru) | **Gerçek model çağrısı** — yalnızca açık tıklamayla başlar; sağlayıcı/havuz kotası ve arşiv tercihi uygulanır. |
+| Sayfa açılışı | **Model çağrısı yok** — ilk model isteği yalnızca kullanıcı tartışmayı başlatınca yapılır. |
 | Testlerdeki "canlı akış" | **Yerel mock yukarı akış** — kalite ölçümü için kullanılamaz. |
 | Nörodinamik bilişsel direktif | **Gerçek** — her model çağrısında sistem istemine eklenir, durum çipi gerçek veriyi gösterir. |
 | Nörodinamik predictor **eğitimi** | Kodda mekanizma var ama **eğitim yaptığı iddia edilmez**; kullanıcı puanları eğitim verisi sayılmaz. |
@@ -107,7 +105,7 @@ Yararlı ortam değişkenleri:
 
 ---
 
-## ✅ Testler (2026-12-13 doğrulaması)
+## ✅ Testler (2026-12-17 doğrulaması)
 
 ```bash
 bash tests/run_all.sh
@@ -115,9 +113,9 @@ bash tests/run_all.sh
 
 | Paket | Kapsam | Sonuç |
 |---|---|---|
-| Ana sayfa jsdom | demo (iki soru/görsel), canlı model çağrısı, canlı sıra, arşiv gizliliği, özel koltuklar ve tek sağlayıcıyla/anahtarsız başlatma | **99/99** |
+| Ana sayfa jsdom | ilk açılışta model çağrısı yok, canlı sıra, arşiv gizliliği, özel G/H/I koltukları ve tek sağlayıcıyla/anahtarsız başlatma | **108/108** |
 | Faz15 denetim ve onarım | sahiplik, kullanıcı kanıtı, kota/sağlayıcı yedeği, manuel denetim sınırları, saklama hatası ve akış dayanıklılığı | **23/23** |
-| E2E güvenlik + BYOK | eski kasa uçları 410, POST ping, URL anahtar reddi, SSRF, provider/model kimliği, mock TTS ve TTS kotası | **22/22** |
+| E2E güvenlik + BYOK | eski kasa uçları 410, POST ping, URL anahtar reddi, SSRF, seat I, provider/model kimliği, mock TTS ve TTS kotası | **28/28** |
 | Diğer regresyonlar | Faz 12, nörodinamik, arşiv sahipliği, Faz 4–7 ve hız sınırı | **Yeşil** |
 | Tam paket | `tests/run_all.sh` | **✅ TÜMÜ YEŞİL** |
 
