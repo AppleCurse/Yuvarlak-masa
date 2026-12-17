@@ -759,12 +759,12 @@ def _check_free_trial_quota(payload: "ChatPayload", request: Request) -> tuple[s
         return None, None
     if info.get("reason") == "session_call_limit":
         return (
-            "Bu paylaşımlı deneme oturumunun mesaj sınırına ulaşıldı. Her koltuğu ayrı sağlayıcı/model anahtarıyla yapılandır; kota ve ücret koşullarını sağlayıcıdan doğrula.",
+            "Bu paylaşımlı deneme oturumunun mesaj sınırına ulaşıldı. Kendi anahtarını bağlayabilirsin (tek sağlayıcı yeterlidir; farklı sağlayıcılar önerilir); kota ve ücret koşullarını sağlayıcıdan doğrula.",
             "daily_trial_limit",
         )
     return (
         f"Bugünkü {FREE_TRIAL_DAILY_SESSIONS} paylaşımlı deneme oturum hakkını kullandın. Yarın hak yenilenir; "
-        "hemen devam etmek için tartışmacı, nörodinamik ve hakem koltuklarını farklı sağlayıcı/model anahtarlarıyla yapılandır.",
+        "hemen devam etmek için kendi anahtarını bağlayabilirsin (tek sağlayıcı yeterlidir; farklı sağlayıcılar önerilir).",
         "daily_trial_limit",
     )
 

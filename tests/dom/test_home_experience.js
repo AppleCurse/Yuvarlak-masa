@@ -134,11 +134,15 @@ async function runDebate(d, w, question) {
   assert(d.getElementById("optArchive") && !d.getElementById("optArchive").checked, "19 gizlilik: arşiv onay kutusu varsayılan kapalı");
   assert((d.getElementById("archiveHint").textContent || "").length > 20, "20 gizlilik: arşiv ipucu metni görünür");
 
-  // Strict honesty contract: same-provider configuration must block; distinct IDs proceed.
+  // Tek sağlayıcı / anahtarsız havuz serbesttir; çoklu sağlayıcı öneridir.
   setSeatKeys(w, false, true);
   await runDebate(d, w, "İş değişikliği yapmalı mıyım?");
-  assert(!posts.some(p => p.url.includes("/api/chat/stream")) && !d.getElementById("providersModal").classList.contains("hidden") && !d.getElementById("ptab-seats").classList.contains("hidden"), "20b sağlayıcı dürüstlüğü: aynı provider/model engellenir ve ayrı sağlayıcı kurulumu açılır");
-  d.getElementById("closeProvidersBtn").click();
+  assert(posts.some(p => p.url.includes("/api/chat/stream")) && d.getElementById("providersModal").classList.contains("hidden"), "20b tek sağlayıcı: aynı provider/model engellenmez, tartışma başlar");
+  // Anahtarsız (Pollinations havuzu): kişisel anahtar yokken de başlar
+  w.localStorage.removeItem("ym_personal_seats_v2");
+  w.refreshSeatStatusFromLocal();
+  await runDebate(d, w, "Ev mi kira mı?");
+  assert(posts.some(p => p.url.includes("/api/chat/stream")) && d.getElementById("providersModal").classList.contains("hidden"), "20c anahtarsız: kişisel anahtar olmadan da tartışma başlar");
   setSeatKeys(w);
   await runDebate(d, w, "İş değişikliği yapmalı mıyım?");
 

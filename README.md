@@ -1,8 +1,17 @@
 # YUVARLAK MASA
 
-### İnsanın getirdiği mesele üzerinde farklı zekâlar birlikte düşünsün; insan yön versin; sonunda gerekçeli bir karar çerçevesi çıksın.
+![Yuvarlak Masa — Kendi Masanı Kur: Tek yapay zeka seni pohpohlar, Yuvarlak Masa gerçeği tartışır.](static/assets/vitrin-kendi-masani-kur.jpg)
+
+### Tek yapay zekâ seni pohpohlar. Yuvarlak Masa gerçeği tartışır.
 
 Yuvarlak Masa bir "cevap makinesi" değildir. Bir soruyla gelirsin; masada farklı uzmanlıklar ve farklı yapay zekâlar birbirinin sözünü kesmeden, doğrudan birbirine yanıt vererek tartışır; sen müdahale edersin; sonunda **iddiaları, anlaşmazlıkları ve bilinmeyenleri açıkça gösteren** bir karar çıktısı alırsın.
+
+İki eşit mod vardır:
+
+| Mod | Ne için | Nasıl konuşur |
+|---|---|---|
+| **Yakınlar Masası (İnsan & Tepki Provası)** | Zor konuşmaların provası: yakınların nasıl tepki vereceğini gör | Günlük, duygusal dil; analitik/rapor dili yok; birbirine doğrudan tepki zorunlu; nörodinamik çip ve internet doğrulaması gizli; çıktı insani özet (En sert tepki kimden geldi? …) |
+| **Uzmanlar Masası (Karar & Fikir Tartışması)** | Karar ve fikir tartışması: 6 masa (Finans, Kariyer, İlişki & Aile, Sağlık, İş Fikri & Girişim, Fikir & Dünya Görüşü) | Kanıt disiplini; "Doğrulanamamış iddialar" ve "Bu bilgiyle kesin karar verilemez" korunur; 9 başlıklı gerekçeli çıktı |
 
 Masada dört unsur var:
 
@@ -19,12 +28,12 @@ Masada dört unsur var:
 
 ## 👁️ Ziyaretçi ne görüyor? (ana sayfa — `/`)
 
-1. **Demo sahnesi** — Sayfa açılır açılmaz örnek bir tartışma kendiliğinden oynar (8 söz, DEMO rozeti, YZ KARAKTER / İNSAN etiketleri). Bu **örnek metindir, canlı model değildir, hiçbir yere yazılmaz**; ürünün çalışma biçimini gösterir.
+1. **Demo sahnesi** — Sayfa açılır açılmaz örnek bir tartışma kendiliğinden oynar (8 söz, DEMO rozeti, YZ KARAKTER / İNSAN etiketleri). Bu **örnek metindir, canlı model değildir, hiçbir yere yazılmaz**; ürünün çalışma biçimini gösterir. Mobilde varsayılan kapalı gelir; başlıktan çökertilebilir.
 2. **3 adım** — Konunu belirle → Masanı kur → Tartıştır & müdahale et.
-3. **Kendi konunu yaz** — Soru kartına yazarsın veya hazır senaryolardan seçersin.
+3. **Kendi konunu yaz** — Soru kartına yazarsın veya hazır senaryolardan seçersin. Mod sekmeleri: **Yakınlar** (Anne, Baba, Kardeş, Sevgili, Patron, Yakın Arkadaş şablon çipleri; en az 2, en fazla 4) ve **Uzmanlar** (6 masa).
 4. **Masayı kur** — Önerilen katılımcıları açıp kapatabilir, **"+ Kendi katılımcını ekle"** ile ad/rol/tanım yazıp G veya H koltuğuna oturtabilirsin (istersen YZ mimarıyla doldurursun — tanım varsayılan olarak **yalnızca senin tarayıcında** kalır).
-5. **Tartışmayı izle ve müdahale et** — Her söz önceki söze bağlanır; "Masaya Müdahale Et" çubuğundan yazabilir, bir koltuğa sorabilir, tur sürdürabilir, karar özetini yenileyebilirsin.
-6. **Gerekçeli çıktı** — 7 bölümlük değerlendirme: öne çıkan argümanlar, uzlaşılan noktalar, görüş ayrılıkları, **doğrulanamamış iddialar**, riskler, eksik bilgiler, olası karar yolları — ve gerektiğinde açık açık **"bu bilgiyle kesin karar verilemez"** der.
+5. **Tartışmayı izle ve müdahale et** — Her söz önceki söze bağlanır; yapışkan **"Sen Araya Gir"** çubuğundan istediğin an yazabilir, bir koltuğa sorabilir, tur sürdürabilir, karar özetini yenileyebilirsin. Yakınlar'da hızlı tepkiler ("Herkes duygusunu söylesin", "Birbirinize yanıt verin") eklenir.
+6. **Gerekçeli çıktı** — Uzmanlar'da 9 başlıklı değerlendirme: öne çıkan argümanlar, uzlaşılan noktalar, görüş ayrılıkları, **doğrulanamamış iddialar**, riskler, eksik bilgiler, olası karar yolları — ve gerektiğinde açık açık **"bu bilgiyle kesin karar verilemez"** der. Yakınlar'da insani özet (En sert tepki kimden geldi? En şefkatli yaklaşım? …) akordeonla okunur.
 7. **Geçmiş** — Görüşmelerin varsayılan olarak **yalnızca bu tarayıcında** saklanır.
 
 Ayrıca: **Kör Jüri** sekmesi (modeller birbirini görmeden aynı soruya yanıt verir, hakem kimliksiz değerlendirir) ve eski tam konsol **`/classic`** (kapsamlı klasik arayüz — arşiv uçları eskisi gibi token'sız çalışır).
@@ -80,9 +89,9 @@ Yararlı ortam değişkenleri:
 | `KONSUL_LOCAL_PORTS` | Proxy'nin erişebileceği yerel portlar (SSRF kilidi) |
 | `KONSUL_COMMIT` | Canlıda çalışan commit'i bildirir → `/api/health` |
 
-**Gerçek çoklu sağlayıcı kuralı:** Ana sayfa, moderatör, tartışmacılar, nörodinamik koltuk, etkin özel katılımcılar ve hakemin her birinde farklı sağlayıcı ve model doğrulamadan oturumu başlatmaz. Tek anahtarlı hızlı kurulum aynı sağlayıcıyı kullanır ve bu doğrulamayı geçmez. Sağlayıcı hatasında başka modele sessiz geçiş varsayılan olarak kapalıdır; kullanılan sağlayıcı/model yanıt kartında gösterilir.
+**Sağlayıcı kuralı (öneri, engel değil):** Tek sağlayıcıyla da, anahtarsız paylaşımlı havuzla (Pollinations) da oturum başlatabilirsin. Farklı sağlayıcı/model kullanmak daha çeşitli bakış açıları verebilir — önerilir, zorunlu değildir. Sağlayıcı hatasında başka modele sessiz geçiş varsayılan olarak kapalıdır; kullanılan sağlayıcı/model yanıt kartında gösterilir. Paylaşımlı havuzda günlük kota uygulanır (varsayılan 2 oturum/IP).
 
-Her koltuğun sağlayıcısını **Ayarlar → Koltuklara API Anahtarı Bağla → Her Koltuğa Ayrı Sağlayıcı** ekranından bağla. Ekran ilgili sağlayıcının resmi anahtar sayfasını açar; anahtarı oluşturup yapıştırdıktan sonra bağlantıyı test eder. Anahtar tarayıcı depolamasında saklanır ve model isteğinde uygulama proxy'si üzerinden sağlayıcıya gider. Sağlayıcıların ücretsiz kotası ve kayıt şartları değişebilir; ücretsiz erişim garantisi verilmez. **Sunucu anahtarı kasası kapalıdır.**
+İstersen her koltuğun sağlayıcısını **Ayarlar → Koltuklara API Anahtarı Bağla → Her Koltuğa Ayrı Sağlayıcı** ekranından ayrı ayrı bağlayabilirsin (öneri); tek sağlayıcı veya anahtarsız havuzla da çalışır. Ekran ilgili sağlayıcının resmi anahtar sayfasını açar; anahtarı oluşturup yapıştırdıktan sonra bağlantıyı test eder. Anahtar tarayıcı depolamasında saklanır ve model isteğinde uygulama proxy'si üzerinden sağlayıcıya gider. Sağlayıcıların ücretsiz kotası ve kayıt şartları değişebilir; ücretsiz erişim garantisi verilmez. **Sunucu anahtarı kasası kapalıdır.**
 
 | Sağlayıcı | Not | Anahtar sayfası |
 |---|---|---|
@@ -90,7 +99,7 @@ Her koltuğun sağlayıcısını **Ayarlar → Koltuklara API Anahtarı Bağla �
 | Google Gemini | Erişim ve kota sağlayıcı koşullarına bağlı | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | OpenRouter | Bir model yönlendiricisidir; model üreticisi değildir | [openrouter.ai/keys](https://openrouter.ai/keys) |
 | NVIDIA NIM · DeepSeek · Mistral · Arena | Model ve kota bilgilerini sağlayıcıdan doğrula; yönlendiricilerde model üreticisini ayrıca kontrol et | Sağlayıcı paneli |
-| Pollinations | Anahtarsız paylaşımlı tek havuz; farklı sağlayıcı çeşitliliği sağlamaz | gerekmez |
+| Pollinations | Anahtarsız paylaşımlı havuz; tek sağlayıcı, çeşitlilik için ayrı sağlayıcılar önerilir | gerekmez |
 | Ollama · LM Studio · 9Router | Yerel | gerekmez (`KONSUL_LOCAL_PORTS` içinde) |
 
 **Ses:** Kartlardaki **Dinle** düğmesi ve isteğe bağlı otomatik okuma, yapılandırılmış TTS API'sini kullanır; API yapılandırılmamışsa tarayıcının Türkçe sesine döner. İsteğe bağlı OpenAI-uyumlu TTS API için `.env.example` içindeki `KONSUL_TTS_BASE_URL`, `KONSUL_TTS_API_KEY`, `KONSUL_TTS_MODEL` ve gerekirse koltuk seslerini eşleyen `KONSUL_TTS_VOICE_MAP` ayarlarını kullan. API anahtarı sunucu ortamında tutulur; TTS istek sayısı ve karakterleri sınırlıdır. Ses üretimi ayrı bir hizmettir, model sağlayıcısını değiştirmez.
@@ -105,7 +114,7 @@ bash tests/run_all.sh
 
 | Paket | Kapsam | Sonuç |
 |---|---|---|
-| Ana sayfa jsdom | demo, canlı sıra, arşiv gizliliği, özel koltuklar ve aynı sağlayıcıyla başlatma engeli | **91/91** |
+| Ana sayfa jsdom | demo, canlı sıra, arşiv gizliliği, özel koltuklar ve tek sağlayıcıyla/anahtarsız başlatma | **92/92** |
 | Faz15 denetim ve onarım | sahiplik, kullanıcı kanıtı, kota/sağlayıcı yedeği, manuel denetim sınırları, saklama hatası ve akış dayanıklılığı | **23/23** |
 | E2E güvenlik + BYOK | eski kasa uçları 410, POST ping, URL anahtar reddi, SSRF, provider/model kimliği, mock TTS ve TTS kotası | **22/22** |
 | Diğer regresyonlar | Faz 12, nörodinamik, arşiv sahipliği, Faz 4–7 ve hız sınırı | **Yeşil** |

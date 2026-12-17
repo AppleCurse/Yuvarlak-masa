@@ -1867,7 +1867,7 @@ body.inner-off .inner-note{display:none}
           <button class="btn primary" id="wizKeySave">KAYDET VE TEST ET</button>
         </div>
         <div class="mono" id="wizKeyMsg" style="font-size:10.5px;margin-top:6px;line-height:1.6"></div>
-        <div class="trustnote" style="margin-top:10px"><b>Not:</b> “uç” model API adresidir. Sağlayıcı anahtarınız bu tarayıcıda saklanır; model çağrısında uygulama sunucusundan seçtiğiniz sağlayıcıya iletilir. Ücretsiz havuz tek sağlayıcıdır ve çoklu sağlayıcı çeşitliliği sağlamaz.</div>
+        <div class="trustnote" style="margin-top:10px"><b>Not:</b> “uç” model API adresidir. Sağlayıcı anahtarınız bu tarayıcıda saklanır; model çağrısında uygulama sunucusundan seçtiğiniz sağlayıcıya iletilir. Ücretsiz havuz tek sağlayıcıdır; daha fazla çeşitlilik için ayrı sağlayıcılar önerilir (zorunlu değil).</div>
       </div>
       <!-- Adım 3: konu + sandalye -->
       <div class="wizpane" id="wizPane3" style="display:none">
@@ -4594,6 +4594,9 @@ async function councilTurn(){
   });
 }
 function validateClassicProviderDiversity(){
+  // Bilgi amaçlı: koltukların sağlayıcı/model dağılımı.
+  // Tek sağlayıcı veya anahtarsız havuzla çalışmak serbesttir;
+  // çoklu sağlayıcı yalnızca öneridir, engel değildir.
   const seats = [...activeSeats(), "K"];
   const assignments = seats.map(k=>{
     const seat = state.seats[k] || {};
@@ -4604,10 +4607,7 @@ function validateClassicProviderDiversity(){
     }catch(e){}
     return { key:k, provider, model:String(seat.model || "").trim().toLowerCase() };
   });
-  const valid = assignments.every(a=>a.provider !== "unknown" && a.model && a.model !== "openai")
-    && new Set(assignments.map(a=>a.provider)).size === assignments.length
-    && new Set(assignments.map(a=>a.model)).size === assignments.length;
-  return { valid, assignments };
+  return { assignments };
 }
 
 $("#btnStart").onclick = ()=>{
@@ -4615,10 +4615,9 @@ $("#btnStart").onclick = ()=>{
   if(!topic){ $("#topicInput").focus(); $("#topicInput").style.borderColor="var(--red)"; setTimeout(()=>$("#topicInput").style.borderColor="",900); return; }
   if(!state.demo){
     const diversity = validateClassicProviderDiversity();
-    if(!diversity.valid){
-      const count = new Set(diversity.assignments.map(a=>a.provider)).size;
-      toast("Gerçek çoklu sağlayıcı oturumu için aktif sandalyeler ve K hakemi ayrı sağlayıcı/model kullanmalı ("+count+"/"+diversity.assignments.length+" farklı sağlayıcı var). Ayarlar'dan her sandalyeyi ayrı bağlayın.");
-      return;
+    const count = new Set(diversity.assignments.map(a=>a.provider)).size;
+    if(count <= 1){
+      toast("Tek sağlayıcıyla başlıyorsun — çalışır. Farklı sağlayıcılar daha çeşitli bakış açıları verebilir (öneri, zorunlu değil).");
     }
   }
   state.council.msgs = []; state.council.modelTurns = 0; state.council.topic = topic;
