@@ -1,10 +1,10 @@
 /* v2.7 ana sayfa deneyimi testi — jsdom:
-   - demo sahnesi: örnek akış oynar, DEMO/YZ/İNSAN etiketleri, arşive/servise 0 çağrı
+   - sabit demo sahnesi kaldırıldı; açılışta model çağrısı yapılmıyor
    - 3 adım ilk kullanım rayı
    - canlı akış: Moderatör → katılımcılar → Nörodinamik Ajan → Moderatör → Karar Hakemi
    - GİZLİLİK: arşiv varsayılan KAPALI → 0 sunucu yazması; açılınca owner_token +
      X-Owner-Token başlığıyla yazılır
-   - ÖZEL KATILIMCI: G/H koltuğu kurulur, akışa katılır, kartı görünür
+   - ÖZEL KATILIMCI: G/H/I koltukları kurulur, öncelik ve gizlilik korunur
    - başlıkta API butonu yok; yazım hataları yok; yasal uyarı metni ekranda
    Çalıştırma: cd tests && node dom/test_home_experience.js */
 const fs = require("fs");
@@ -21,7 +21,7 @@ function assert(cond, label) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function setSeatKeys(w, includeCustom = false, sharedProvider = false) {
-  const seats = ["A", "B", "C", "D", "E", "F", "K", ...(includeCustom ? ["G"] : [])];
+  const seats = ["A", "B", "C", "D", "E", "F", "I", "K", ...(includeCustom ? ["G", "H"] : [])];
   const cfg = {};
   seats.forEach((seat, i) => {
     cfg[seat] = {
@@ -41,20 +41,28 @@ function makeSSE(chunks) {
   return new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(enc.encode(x)); c.close(); } });
 }
 
-function makeDom() {
+function makeDom({ queueDelay = 0 } = {}) {
   return new JSDOM(html, {
     url: "http://localhost:8888/",
     runScripts: "dangerously",
     pretendToBeVisual: true,
     beforeParse(w) {
-      w.YM_DEMO_FAST = 1;
+      w.YM_TEST_QUEUE_DELAY_MS = queueDelay;
+      w.YM_STREAM_START_TIMES = [];
+      w.YM_QUICK_CALL_START_TIMES = [];
       w.tailwind = { config: {} };
       w.Element.prototype.scrollIntoView = function () {};
       if (!w.crypto.subtle) Object.defineProperty(w, "crypto", { value: require("crypto").webcrypto });
       w.TextDecoder = TextDecoder; w.TextEncoder = TextEncoder;
       w.fetch = async (u, opts = {}) => {
         const s = String(u);
-        const json = (obj, st = 200) => ({ ok: st < 400, status: st, json: async () => obj, text: async () => JSON.stringify(obj) });
+        const json = (obj, st = 200, responseHeaders = {}) => ({
+          ok: st < 400,
+          status: st,
+          headers: { get: name => responseHeaders[name] || responseHeaders[String(name).toLowerCase()] || null },
+          json: async () => obj,
+          text: async () => JSON.stringify(obj)
+        });
         try {
           posts.push({ url: s, body: opts.body ? JSON.parse(opts.body) : undefined, headers: opts.headers || {} });
         } catch (_) { posts.push({ url: s, headers: opts.headers || {} }); }
@@ -68,11 +76,22 @@ function makeDom() {
         }
         if (s.includes("/api/chat/stream")) {
           const body = opts.body ? JSON.parse(opts.body) : {};
+          w.YM_STREAM_START_TIMES.push(Date.now());
+          if (Number(w.YM_MOCK_STREAM_429_REMAINING) > 0) {
+            w.YM_MOCK_STREAM_429_REMAINING -= 1;
+            const headers = w.YM_MOCK_RETRY_AFTER == null ? {} : { "Retry-After": String(w.YM_MOCK_RETRY_AFTER) };
+            const errorCode = w.YM_MOCK_STREAM_429_CODE || "pool_rate_limit";
+            return json({ ok: false, error: errorCode, error_code: errorCode }, 429, headers);
+          }
+          if ((w.YM_MOCK_FAIL_SEATS || []).includes(body.seat)) {
+            return json({ ok: false, error: "upstream_error" }, 500);
+          }
           const who = body.cognitive_character_id || body.seat;
           // SIRA KURALI satırındaki önceki konuşmacıyı yankıla → yanıt işareti test edilebilir
           const m = JSON.stringify(body.messages || []).match(/konuşan (.+?) \(/);
           const replyTo = m ? ` ${m[1]} iddiasına doğrudan yanıt veriyorum;` : "";
           let reply = `MOCK ${who}: Öncesindekini dikkate alıyorum.${replyTo} İddia kanıt durumuyla ele alınıyor.`;
+          if (w.YM_MOCK_REPLY_BY_SEAT && w.YM_MOCK_REPLY_BY_SEAT[body.seat]) reply = w.YM_MOCK_REPLY_BY_SEAT[body.seat];
           if (who === "karar_hakemi") {
             reply = "## ÖNE ÇIKAN ARGÜMANLAR\n- mock madde bir\n- mock madde iki\n## UZLAŞILAN NOKTALAR\n- mock uzlaşı\n## GÖRÜŞ AYRILIKLARI\n- mock ayrılık\n## DOĞRULANMAMIŞ İDDİALAR\n- mock doğrulanamaz\n## RİSKLER\n- mock risk\n## EKSİK BİLGİLER\n- mock eksik\n## OLASI KARAR YOLLARI\n- mock seçenek A";
           }
@@ -81,7 +100,10 @@ function makeDom() {
         if (s.includes("/api/character/architect")) {
           return json({ ok: true, character: { id: "arch_test", name: "Usta Çırak", title: "Pratik Zeka", system_prompt: "Sen sahada öğrenmiş bir usta çırağısın; her tezde 'pratikte nasıl uygulanır?' diye sorarsın." } });
         }
-        if (s.includes("/api/chat")) return json({ ok: true, content: "MOCK quick", provider_label: "Mock" });
+        if (s.includes("/api/chat")) {
+          w.YM_QUICK_CALL_START_TIMES.push(Date.now());
+          return json({ ok: true, content: "MOCK quick", provider_label: "Mock" });
+        }
         return json({ ok: true });
       };
     }
@@ -95,37 +117,25 @@ async function runDebate(d, w, question) {
   await sleep(1600);
 }
 
+function addCustomSeat(d, w, name, role, brief = "") {
+  d.getElementById("addCustomSeatBtnTop").click();
+  d.getElementById("csName").value = name;
+  d.getElementById("csRole").value = role;
+  d.getElementById("csBrief").value = brief;
+  d.getElementById("customSeatForm").dispatchEvent(new w.Event("submit", { cancelable: true, bubbles: true }));
+}
+
 (async () => {
   console.log("== v2.7 Ana Sayfa Deneyimi ==");
   const dom = makeDom();
   const w = dom.window, d = w.document;
 
-  // ── 1) DEMO SAHNESİ ──
+  // ── 1) SABİT DEMO KALDIRILDI; SAYFA AÇILIŞI MODEL ÇAĞRISI YAPMAZ ──
   await sleep(400);
-  const demoCalls = posts.filter(p => p.url.includes("/api/chat") || p.url.includes("/api/session"));
-  assert(d.querySelectorAll("#demoTranscript .demo-turn").length === 8, "1 demo: 8 örnek söz oynar");
-  assert(d.querySelectorAll("#demoSeatRail .rail-item").length === 7, "2 demo: 7 temsilî katılımcı rayda");
-  assert(!d.getElementById("landingStage").classList.contains("hidden"), "3 demo: sahne görünür");
-  assert(d.getElementById("landingStage").textContent.includes("önceden yazılmış bir demo"), "4 demo: dürüstlük notu ekranda");
-  assert(d.querySelectorAll("#demoTranscript .chip-demo").length === 8, "5 demo: her sözde DEMO rozeti");
-  assert(d.querySelectorAll("#demoTranscript .chip-yz").length >= 7, "6 demo: YZ karakter etiketleri var");
-  assert(d.querySelectorAll("#demoTranscript .chip-human").length === 1, "7 demo: örnek masa başkanı katılımcı olarak etiketli");
-  assert(demoCalls.length === 0, "8 demo: servise/arşive 0 çağrı (sahte canlı akış yok)");
-  assert(!d.getElementById("demoOutcome").classList.contains("hidden"), "9 demo: çıktı paneli açılır");
-  assert(d.querySelectorAll("#demoOutcomeBody .outcome-sec").length >= 5, "10 demo: çıktı gerekçeli bölümlere ayrılmış");
-  const railNames = [...d.querySelectorAll("#demoSeatRail .rail-name")].map(e => e.textContent);
-  assert(new Set(railNames).size === 7, "11 demo: katılımcı isimleri benzersiz");
-  const demoBodies = [...d.querySelectorAll("#demoTranscript .turn-body")].map(e => e.textContent);
-  assert(demoBodies.some(t => t.includes("doğrulayamıyorum")), "12 demo: ajan doğrulayamadığını açıkça söyler");
-  assert(demoBodies.some(t => t.includes("geri çekiyorum")), "13 demo: ajan fikrini gerekçeyle değiştirir");
-  assert(d.querySelectorAll("#demoTranscript .reply-mark").length >= 4, "14 demo: sözler birbirine yanıt bağlantılarıyla bağlı");
-  const demoQuestion = "Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?";
-  assert(d.getElementById("landingStage").textContent.includes(demoQuestion), "D1 demo: kullanıcı sorusu başlıkta aynen yer alır");
-  const liveQuestion = "İnsanlığın ilk neslinin nasıl çoğaldığı konusunda görüşünüz nedir? Kardeş evliliğinin yasak olduğu bir düzende, başlangıcın bu şekilde olması sizce bir çelişki oluşturmuyor mu?";
-  assert(d.getElementById("liveDemoQuestionText").textContent.includes(liveQuestion), "D2 demo: ikinci soru canlı demo çağrısında aynen yer alır");
-  const demoImages = [...d.querySelectorAll("#demoBody .demo-visuals img")];
-  assert(demoImages.length === 2, "D3 demo: iki yüklenen görsel demo sahnesinde gösterilir");
-  assert(demoImages.every(img => fs.existsSync(path.join(REPO, img.getAttribute("src").slice(1)))), "D4 demo: iki görselin yerel varlık dosyaları mevcut");
+  const initialModelCalls = posts.filter(p => p.url.includes("/api/chat") || p.url.includes("/api/character/architect") || p.url.includes("/api/session"));
+  assert(!d.querySelector("#landingStage, #demoTranscript, #liveTheologyDemoBtn, #liveDemoQuestionText") && !d.body.textContent.includes("Hiçbir şeye ihtiyacı olmayan Yaratıcı neden insanları yarattı?"), "1 demo: örnek tartışma sahnesi ve sabit dinî sorular arayüzden kaldırıldı");
+  assert(initialModelCalls.length === 0, "2 açılış: kullanıcı başlatmadan model veya arşiv çağrısı yapılmaz");
+  assert(!d.getElementById("firstRunSteps").classList.contains("hidden") && d.getElementById("questionForm"), "3 açılış: doğrudan ilk kullanım adımları ve soru formu görünür");
 
   // ── 2) 3 ADIM RAYI ──
   const steps = d.querySelectorAll("#firstRunSteps .step-card");
@@ -153,7 +163,7 @@ async function runDebate(d, w, question) {
   setSeatKeys(w);
   await runDebate(d, w, "İş değişikliği yapmalı mıyım?");
 
-  assert(d.getElementById("landingStage").classList.contains("hidden"), "21 canlı: sahne gizlenir, tartışma alanı açılır");
+  assert(d.getElementById("firstRunSteps").classList.contains("hidden") && !d.getElementById("debateWorkspace").classList.contains("hidden"), "21 canlı: ilk kullanım adımları kapanır, tartışma alanı açılır");
   const streamCalls = posts.filter(p => p.url.includes("/api/chat/stream")).map(p => p.body.cognitive_character_id || p.body.seat);
   const expected = ["moderator", "hesap_uzmani", "risk_kriz", "firsat_stratejist", "sokak_gercekcisi", "norodinamik_ajan", "moderator", "karar_hakemi"];
   assert(JSON.stringify(streamCalls) === JSON.stringify(expected), "22 canlı sıra: Moderatör → 4 uzman → Ajan → Moderatör → Hakem");
@@ -176,7 +186,7 @@ async function runDebate(d, w, question) {
   await sleep(50);
   const modalText = d.getElementById("providersModal").textContent;
   assert(modalText.includes("Moderatör (Operatör)") && modalText.includes("Nörodinamik Ajan"), "32 sağlayıcılar: E/F koltukları yapılandırılabilir");
-  assert(modalText.includes("Özel Katılımcı G"), "33 sağlayıcılar: G/H özel koltuk satırları var");
+  assert(modalText.includes("Özel Katılımcı G") && modalText.includes("Özel Katılımcı H") && modalText.includes("Özel Katılımcı I"), "33 sağlayıcılar: G/H/I özel koltuk satırları var");
   d.getElementById("closeProvidersBtn").click();
 
   // ── 6) YAZIM HATALARI + YASAL UYARI ──
@@ -224,9 +234,167 @@ async function runDebate(d, w, question) {
   assert(concludePosts.length === 1 && concludePosts[0].headers["X-Owner-Token"], "45 arşiv açık: sonuç da sahiplik başlığıyla yazılır");
 
   const stream2 = posts.filter(p => p.url.includes("/api/chat/stream")).map(p => p.body.cognitive_character_id || p.body.seat);
-  const expected2 = ["moderator", "hesap_uzmani", "risk_kriz", "firsat_stratejist", "sokak_gercekcisi", "custom_g_", "norodinamik_ajan", "moderator", "karar_hakemi"];
+  const expected2 = ["moderator", "custom_g_", "hesap_uzmani", "risk_kriz", "firsat_stratejist", "sokak_gercekcisi", "norodinamik_ajan", "moderator", "karar_hakemi"];
   const seqOk = stream2.length === expected2.length && expected2.every((e, i) => e === "custom_g_" ? String(stream2[i]).startsWith("custom_g_") : stream2[i] === e);
-  assert(seqOk, "46 özel koltuk: akışa sırayla katılır (A–D → G → Ajan → Moderatör → Hakem)");
+  assert(seqOk, "46 özel koltuk: kurduğun katılımcı hazır katılımcılardan önce konuşur");
+
+  // ── Yeni masa kurulumu, özel koltuk sırası/gizliliği ve gerçek kuyruk ──
+  assert(d.getElementById("expertsPanel").classList.contains("hidden") && d.getElementById("toggleExpertsBtn").textContent.includes("Gelişmiş Ayarlar") && d.getElementById("questionContextBox").closest("#expertsPanel"), "N1 ileri kontroller ve isteğe bağlı bağlam Gelişmiş Ayarlar altında kapalı başlar");
+  assert(d.getElementById("messagesContainer").compareDocumentPosition(d.getElementById("verdictCard")) & w.Node.DOCUMENT_POSITION_FOLLOWING, "N2 Masanın Çıktısı konuşma alanından sonra yer alır");
+  assert(!d.getElementById("ttsModeNote").textContent.includes("TTS API") && !d.getElementById("ttsModeNote").textContent.includes("yapılandırılmamış"), "N3 sesli okuma durumu teknik hata dili kullanmaz");
+  assert(/: 1100;\s*const DEFAULT_POOL_RETRY_DELAY_MS = 2500/.test(html), "N4 gerçek konuşma kuyruğu 1–2 saniye, yedek bekleme 2,5 saniye");
+
+  const setupDom = makeDom({ queueDelay: 35 });
+  await sleep(400);
+  const sw = setupDom.window, sd = sw.document;
+  sd.getElementById("emptyTableBtn").click();
+  const presetsCleared = [...sd.querySelectorAll("#seatCardsGrid .seat-toggle")].every(cb => !cb.checked);
+  assert(presetsCleared && !sd.getElementById("restoreRecommendedSeatsBtn").classList.contains("hidden"), "N5 tek tıkla hazır masa boşalır ve geri yükleme görünür");
+  addCustomSeat(sd, sw, "Gözcü", "Tarafsız gözlemci", "GİZLİ_BRIEF_TOKEN — model iç yönergesi kartta görünmemeli.");
+  addCustomSeat(sd, sw, "Düşünür", "Etik bakış", "Bu katılımcının özel notu");
+  addCustomSeat(sd, sw, "Uygulayıcı", "Saha uzmanı", "Uygulama ayrıntılarını düşünür");
+  const storedCustoms = JSON.parse(sw.localStorage.getItem("ym_custom_seats_v1") || "[]");
+  assert(storedCustoms.map(x => x.seat).join(",") === "G,H,I", "N6 üç özel koltuk G/H/I sırayla oluşturulur");
+  const cardAndRosterText = sd.getElementById("seatCardsGrid").textContent + sd.getElementById("customSeatRosterItems").textContent;
+  assert(cardAndRosterText.includes("Gözcü") && cardAndRosterText.includes("Tarafsız gözlemci") && !cardAndRosterText.includes("GİZLİ_BRIEF_TOKEN") && !cardAndRosterText.includes("model iç yönergesi"), "N7 özel kartlarda yalnızca temiz ad ve kısa rol görünür");
+  sd.getElementById("addCustomSeatBtnTop").click();
+  assert(sd.getElementById("customSeatModal").classList.contains("hidden"), "N8 dördüncü özel katılımcı eklenemez");
+  sd.querySelector('[data-roster-remove="H"]').click();
+  assert(JSON.parse(sw.localStorage.getItem("ym_custom_seats_v1") || "[]").map(x => x.seat).join(",") === "G,I", "N9 özel katılımcı tek dokunuşla listeden kaldırılır");
+  addCustomSeat(sd, sw, "Düşünür", "Etik bakış", "Bu katılımcının özel notu");
+  sw.YM_MOCK_REPLY_BY_SEAT = { G: "GİZLİ_BRIEF_TOKEN — model iç yönergesi kartta görünmemeli." };
+  setSeatKeys(sw, true, false);
+  posts.length = 0;
+  sd.getElementById("questionInput").value = "Kendi seçtiğim iki kişi konuşsun.";
+  sd.getElementById("questionForm").dispatchEvent(new sw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(700);
+  const setupStreams = posts.filter(p => p.url.includes("/api/chat/stream"));
+  assert(setupStreams.map(p => p.body.seat).join(",") === "G,I,H,K", "N10 yalnızca seçili özel G/I/H katılımcıları sırayla konuşur, sonra karar özeti gelir");
+  const seatIRequest = setupStreams.find(p => p.body.seat === "I");
+  assert(seatIRequest && seatIRequest.body.api_key === "test-key-I" && seatIRequest.body.base_url === "https://i.example/v1", "N10b özel I koltuğu kendi yerel sağlayıcı anahtarını doğru model çağrısına ekler");
+  const gözcüCard = [...sd.querySelectorAll("#messagesContainer article")].find(card => card.textContent.includes("Gözcü"));
+  assert(gözcüCard && gözcüCard.textContent.includes("Bu katılımcı bu kez soruya doğrudan yanıt veremedi") && !gözcüCard.textContent.includes("GİZLİ_BRIEF_TOKEN"), "N11 gizli yönerge canlı konuşma kartına sızmadan temizlenir");
+  const callTimes = sw.YM_STREAM_START_TIMES;
+  assert(callTimes.length === 4 && callTimes[1] - callTimes[0] >= 25 && callTimes[2] - callTimes[1] >= 25 && callTimes[3] - callTimes[2] >= 25, "N12 uzman/hakem model çağrıları sırayla aralıklı çalışır");
+  sd.querySelector('[data-roster-remove="H"]').click();
+  sd.querySelector('[data-roster-remove="I"]').click();
+  posts.length = 0;
+  sd.getElementById("questionInput").value = "Tek kişiyle başla.";
+  sd.getElementById("questionForm").dispatchEvent(new sw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(80);
+  assert(posts.filter(p => p.url.includes("/api/chat/stream")).length === 0 && sd.getElementById("toastMsg").textContent.includes("en az iki"), "N13 başlangıç için iki seçili uzman şartı uygulanır");
+  setupDom.window.close();
+
+  // ── 429: Retry-After'a uy, bir kez dene; sonra tek sade uyarıyla dur ──
+  const retryDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const rw = retryDom.window, rd = rw.document;
+  rw.YM_MOCK_STREAM_429_REMAINING = 2;
+  rw.YM_MOCK_RETRY_AFTER = 0.04;
+  posts.length = 0;
+  rd.getElementById("questionInput").value = "Hizmet yoğunluğu denemesi.";
+  rd.getElementById("questionForm").dispatchEvent(new rw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(250);
+  const retryAttempts = posts.filter(p => p.url.includes("/api/chat/stream"));
+  const queueWarning = rd.querySelectorAll("#messagesContainer #modelQueueWarning");
+  assert(retryAttempts.length === 2 && rw.YM_STREAM_START_TIMES[1] - rw.YM_STREAM_START_TIMES[0] >= 30, "N14 429 sonrası Retry-After kadar bekleyip yalnızca bir kez yeniden dener");
+  assert(queueWarning.length === 1 && !rd.querySelector("#messagesContainer [data-inline-error-box]"), "N15 başarısız yeniden denemede tek uyarı kartı kalır, kırmızı hata kartı yığılmaz");
+  assert(queueWarning[0] && !/429|pool|rate.limit|API/i.test(queueWarning[0].textContent), "N16 yoğunluk uyarısı teknik olmayan Türkçe kullanır");
+  retryDom.window.close();
+
+  // Durdur, Retry-After beklemesi sürerken kuyruğu iptal eder.
+  const stopDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const stw = stopDom.window, std = stw.document;
+  stw.YM_MOCK_STREAM_429_REMAINING = 2;
+  stw.YM_MOCK_RETRY_AFTER = 5;
+  posts.length = 0;
+  std.getElementById("questionInput").value = "Bekleme sırasında durdur.";
+  std.getElementById("questionForm").dispatchEvent(new stw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(40);
+  std.getElementById("stopDebateBtn").click();
+  await sleep(80);
+  assert(posts.filter(p => p.url.includes("/api/chat/stream")).length === 1 && std.getElementById("debateStatusPill").textContent.includes("Durduruldu"), "N17 Durdur düğmesi Retry-After beklerken ikinci çağrıyı engeller");
+  stopDom.window.close();
+
+  // Günlük deneme kotası dolduysa Retry-After beklemesi ya da ikinci çağrı yapılmaz.
+  const quotaDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const qtw = quotaDom.window, qtd = qtw.document;
+  qtw.YM_MOCK_STREAM_429_REMAINING = 1;
+  qtw.YM_MOCK_STREAM_429_CODE = "daily_trial_limit";
+  qtw.YM_MOCK_RETRY_AFTER = 0.04;
+  posts.length = 0;
+  qtd.getElementById("questionInput").value = "Günlük kota sınaması.";
+  qtd.getElementById("questionForm").dispatchEvent(new qtw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(120);
+  const quotaAttempts = posts.filter(p => p.url.includes("/api/chat/stream"));
+  const quotaWarning = qtd.querySelector("#messagesContainer #modelQueueWarning");
+  assert(quotaAttempts.length === 1, "N23 günlük ücretsiz kota hatası boş yere yeniden denenmez");
+  assert(quotaWarning && quotaWarning.textContent.includes("Bugün bu masanın ücretsiz kullanım sınırı doldu") && !/daily_trial_limit|429/.test(quotaWarning.textContent), "N24 kota uyarısı tek ve sade Türkçe karttır");
+  quotaDom.window.close();
+
+  // Tek bir katılımcının manuel yeniden denemesi de aynı kuyruk uyarısını kullanır.
+  const manualRetryDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const mrw = manualRetryDom.window, mrd = mrw.document;
+  mrw.YM_MOCK_FAIL_SEATS = ["A"];
+  mrd.getElementById("questionInput").value = "Tek katılımcıyı tekrar dene.";
+  mrd.getElementById("questionForm").dispatchEvent(new mrw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(300);
+  const manualRetryButton = mrd.querySelector("#messagesContainer [data-inline-error-box] .inline-retry-btn");
+  assert(Boolean(manualRetryButton), "N25 tek katılımcı hata kartında yeniden dene seçeneği görünür");
+  posts.length = 0;
+  mrw.YM_MOCK_FAIL_SEATS = [];
+  mrw.YM_MOCK_STREAM_429_REMAINING = 2;
+  mrw.YM_MOCK_RETRY_AFTER = 0.04;
+  manualRetryButton.click();
+  await sleep(150);
+  assert(posts.filter(p => p.url.includes("/api/chat/stream")).length === 2 && mrd.querySelectorAll("#messagesContainer #modelQueueWarning").length === 1 && !mrd.querySelector("#messagesContainer [data-inline-error-box]"), "N26 manuel yeniden denemede de bir kez bekler ve yalnızca sade kuyruk uyarısı bırakır");
+  manualRetryDom.window.close();
+
+  // Tek başarılı uzman yanıtı, ne moderatörün çelişki turunu ne de karar hakemini başlatır.
+  const gateDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const gw = gateDom.window, gd = gw.document;
+  addCustomSeat(gd, gw, "Birinci Özel", "Uzman A");
+  addCustomSeat(gd, gw, "İkinci Özel", "Uzman B");
+  for (const seat of ["A", "B", "C", "D"]) {
+    const toggle = gd.querySelector(`[data-seat-toggle="${seat}"]`);
+    toggle.checked = false;
+    toggle.dispatchEvent(new gw.Event("change", { bubbles: true }));
+  }
+  gw.YM_MOCK_FAIL_SEATS = ["H"];
+  posts.length = 0;
+  gd.getElementById("questionInput").value = "Tek yanıtla fazları çalıştırma.";
+  gd.getElementById("questionForm").dispatchEvent(new gw.Event("submit", { cancelable: true, bubbles: true }));
+  await sleep(350);
+  const gateStreams = posts.filter(p => p.url.includes("/api/chat/stream"));
+  assert(gw.countRespondingExperts() === 1, "N18 yanıt sayısı yalnızca başarıyla dönen iki farklı uzmanı sayar");
+  assert(gateStreams.filter(p => p.body.cognitive_character_id === "moderator").length === 1 && !gateStreams.some(p => p.body.cognitive_character_id === "karar_hakemi"), "N19 bir uzman yanıt verince moderatör çelişki/hakem fazları çalışmaz");
+  gateDom.window.close();
+
+  // ── Takip önerileri soru/masa bağlamına göre değişir; inanç sorusuna yatırım önerisi yok ──
+  const followDom = makeDom({ queueDelay: 0 });
+  await sleep(400);
+  const fw = followDom.window, fd = fw.document;
+  fd.querySelector('[data-table-id="fikir"]').click();
+  const faithOptions = fw.renderQuickFollowups("İnsanlığın ilk nesli ve kardeş evliliği hakkında ne düşünüyorsunuz?");
+  assert(faithOptions.length === 2 && faithOptions.every(x => !/yatırım|faiz|bütçe|kredi/i.test(x.label + " " + x.text)), "N20 felsefi/dini soruda yatırım önerileri saklanır");
+  fd.querySelector('[data-table-id="kariyer"]').click();
+  const careerOptions = fw.renderQuickFollowups("İşimden ayrılmalı mıyım?");
+  assert(careerOptions.some(x => x.label.includes("İlk küçük adım")) && !fd.getElementById("quickFollowupSuggestions").textContent.includes("yatırım"), "N21 takip önerileri seçilen masaya ve soruya uyarlanır");
+  followDom.window.close();
+
+  // /api/chat kullanan küçük model çağrıları da aynı tek-sıra kuyruğunu paylaşır.
+  const quickQueueDom = makeDom({ queueDelay: 35 });
+  await sleep(400);
+  const qjw = quickQueueDom.window;
+  posts.length = 0;
+  await qjw.runBlindJury("Kısa bir karşılaştırma sorusu.", "");
+  const quickTimes = qjw.YM_QUICK_CALL_START_TIMES;
+  assert(quickTimes.length >= 2 && quickTimes.slice(1).every((t, i) => t - quickTimes[i] >= 25), "N22 hızlı sohbet çağrıları da aynı sırayla ve aralıklı kuyruğu kullanır");
+  quickQueueDom.window.close();
 
   // ── 9) GEÇMİŞ SEKMESİ DÜRÜST KOPYA ──
   d.querySelector('.nav-tab[data-tab="history"]').click();
@@ -235,6 +403,9 @@ async function runDebate(d, w, question) {
   assert(histText.includes("yalnızca bu tarayıcıda saklanır"), "47 geçmiş: sekme başlığı arşiv gerçeğini söylüyor");
 
   // ── Faz 1 düzeltmeleri (canlı kalite denetimi bulguları) ──
+  posts.length = 0;
+  d.getElementById("refreshVerdictBtn").click();
+  await sleep(120);
   const judgePost = [...posts].reverse().find(p => p.url.includes("/api/chat/stream") && p.body && p.body.cognitive_character_id === "karar_hakemi");
   assert(judgePost && judgePost.body.max_tokens === 2048, "48 Faz1: hakem token sınırı 2048 (yarım cümle kesilmesi giderildi)");
   const expertPrompt = w.getExpertSystemPrompt({ id: "test_koltuk", name: "Test", role: "Rol" });
@@ -243,6 +414,7 @@ async function runDebate(d, w, question) {
   // ── Faz 2 — Soru derinliği (bağlam seçicileri + tek netleştirme) ──
   const qInp = d.getElementById("questionInput");
   const f2box = d.getElementById("questionContextBox");
+  if (d.getElementById("expertsPanel").classList.contains("hidden")) d.getElementById("toggleExpertsBtn").click();
 
   qInp.value = "3 milyon TL birikimim var, faizler yükselirken ev mi almalıyım?";
   qInp.dispatchEvent(new w.Event("input", { bubbles: true }));
@@ -383,19 +555,6 @@ async function runDebate(d, w, question) {
   const delPosts = posts.filter(p => p.url.includes("/api/data/my"));
   assert(delPosts.length === 1 && delPosts[0].headers && delPosts[0].headers["X-Owner-Token"], "F7-5 veri silme sahiplik anahtarıyla gitti");
 
-  // Canlı demo: kullanıcı düğmeye basınca gerçek sohbet uçlarına gider; sayfa açılışı tek başına çağrı yapmaz.
-  const liveDom = makeDom();
-  await sleep(400);
-  const liveD = liveDom.window.document;
-  posts.length = 0;
-  liveD.getElementById("liveTheologyDemoBtn").click();
-  await sleep(2500);
-  const liveCalls = posts.filter(p => p.url.includes("/api/chat/stream"));
-  const livePayloads = JSON.stringify(liveCalls.map(p => p.body && p.body.messages || []));
-  assert(liveCalls.length > 0 && livePayloads.includes(liveQuestion), "D5 canlı demo: tıklama soruyu gerçek model uçlarına gönderir");
-  assert(liveD.getElementById("activeTableBadge").textContent === "Fikir & Dünya Görüşü", "D6 canlı demo: uygun masa seçilir");
-  assert(liveD.getElementById("messagesContainer").textContent.includes("MOCK"), "D7 canlı demo: dönen model yanıtı tartışma alanında görünür");
-  liveDom.window.close();
 
   console.log(`\nSONUÇ: ${pass} YEŞİL / ${fail} KIRMIZI`);
   process.exit(fail ? 1 : 0);

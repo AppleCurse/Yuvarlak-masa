@@ -649,7 +649,7 @@ def list_decision_reports(limit: int = 100, owner_token: Optional[str] = None) -
 
 
 # ── Faz 6 (S2): API kimlik bilgileri — sunucu tarafı kasası ─────────────
-VALID_CRED_SEATS = ("A", "B", "C", "D", "E", "F", "G", "H", "K")
+VALID_CRED_SEATS = ("A", "B", "C", "D", "E", "F", "G", "H", "I", "K")
 
 
 def save_api_credential(seat: str, base_url: str, api_key: str, model: str) -> bool:

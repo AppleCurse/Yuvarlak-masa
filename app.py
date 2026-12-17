@@ -807,7 +807,7 @@ async def providers_info(request: Request):
             "server_ready": p["id"] in ready_ids,
         })
     seat_status = {}
-    for seat in ("A", "B", "C", "D", "E", "F", "G", "H", "K"):
+    for seat in ("A", "B", "C", "D", "E", "F", "G", "H", "I", "K"):
         pool_pick = _server_pool_for_seat(seat)
         if pool_pick:
             p_base, _, p_model, p_label = pool_pick

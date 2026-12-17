@@ -6,6 +6,8 @@ import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, url
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, REPO)
+import engine
 
 def free_port():
     s = socket.socket()
@@ -141,6 +143,8 @@ def main():
     s, j = req("GET", "/api/providers")
     statuses = j.get("seat_status", {})
     check("havuzun tek sağlayıcı olduğu doğru bildirilir", statuses.get("A", {}).get("provider_id") == "pollinations" and statuses.get("K", {}).get("provider_id") == "pollinations", statuses)
+    check("üçüncü özel koltuk I yedek sağlayıcı durumunda listelenir", statuses.get("I", {}).get("provider_id") == "pollinations" and not statuses.get("I", {}).get("has_key"), statuses.get("I"))
+    check("G/H/I özel koltukları kimlik yapılandırmasına açıktır", all(seat in engine.VALID_CRED_SEATS for seat in ("G", "H", "I")), engine.VALID_CRED_SEATS)
 
     s, j = req("POST", "/api/chat", {"seat": "A", "messages": [{"role": "user", "content": "merhaba"}]})
     check("kasa devre dışıyken anahtarsız özel chat reddedilir", s == 400, f"{s} {j}")
@@ -150,12 +154,25 @@ def main():
     check("chat anahtarı upstream'e gönderilir", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
     check("gerçek sağlayıcı/model kimliği yanıtta görünür", j.get("provider_id", "").startswith("custom:") and j.get("model") == "test-model", j)
 
+    direct_i = dict(direct)
+    direct_i["seat"] = "I"
+    s, j = req("POST", "/api/chat", direct_i)
+    check("üçüncü özel koltuk I kişisel anahtarla /api/chat üzerinden çalışır", s == 200 and j.get("ok") and j.get("content") == "BYOK-DENEME", f"{s} {j}")
+    check("I koltuğunun BYOK anahtarı upstream'e aktarılır", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
+
     UPSTREAM_AUTH.clear()
     direct_stream = dict(direct)
     direct_stream["allow_provider_fallback"] = False
     s, b = req("POST", "/api/chat/stream", direct_stream, raw=True)
     check("BYOK stream çalışır ve model kimliğini bildirir", s == 200 and "BYOK-DENEME" in b and '"model": "test-model"' in b and '"provider_id"' in b, b[:300])
     check("stream anahtarı upstream'e gider", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
+
+    UPSTREAM_AUTH.clear()
+    direct_i_stream = dict(direct_i)
+    direct_i_stream["allow_provider_fallback"] = False
+    s, b = req("POST", "/api/chat/stream", direct_i_stream, raw=True)
+    check("üçüncü özel koltuk I kişisel anahtarla stream üzerinden çalışır", s == 200 and "BYOK-DENEME" in b and '"model": "test-model"' in b, b[:300])
+    check("I koltuğu stream anahtarını upstream'e aktarır", UPSTREAM_AUTH.get("auth") == "Bearer direct-secret", UPSTREAM_AUTH.get("auth"))
 
     s, b = req("POST", "/api/tts", {"seat": "C", "text": "Türkçe ses testi."}, raw=True)
     check("TTS proxy mock ses döndürür", s == 200 and b == "mock-audio", f"{s} {b}")
